@@ -357,6 +357,20 @@ private fun CloneOptionsScreen(
                     }
                     context.startActivity(intent)
                 }) { Text("Install clone") }
+                TextButton(onClick = {
+                    val reportUri: Uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        uiState.transparencyReportFile,
+                    )
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_STREAM, reportUri)
+                        putExtra(Intent.EXTRA_SUBJECT, "Immensly transparency report")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(intent, "Share transparency report"))
+                }) { Text("View / share transparency report") }
             }
             is CloneUiState.Error -> {
                 Text("Failed: ${uiState.message}")

@@ -9,6 +9,7 @@ import com.immensly.apk.ApkInspector
 import com.immensly.apk.CloneRequest
 import com.immensly.apk.PermissionUsageAnalyzer
 import com.immensly.apk.SplitPackageImporter
+import com.immensly.apk.TransparencyReport
 import com.immensly.axml.ManifestPatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,7 +24,7 @@ import java.util.zip.ZipFile
 sealed interface CloneUiState {
     data object Idle : CloneUiState
     data object Loading : CloneUiState
-    data class Success(val outputApk: File) : CloneUiState
+    data class Success(val outputApk: File, val transparencyReportFile: File) : CloneUiState
     data class Error(val message: String) : CloneUiState
 }
 
@@ -184,7 +185,7 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _uiState.value = CloneUiState.Loading
             try {
-                val outputApk = withContext(Dispatchers.IO) {
+                val (outputApk, reportFile) = withContext(Dispatchers.IO) {
                     val cloneId = UUID.randomUUID().toString().take(8)
                     val newPackageName = "${target.packageName}.clone$cloneId"
 
@@ -192,42 +193,49 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
                     val output = File(outputDir, "$newPackageName.apk")
                     val keystoreFile = File(getApplication<Application>().filesDir, "signing/clone.p12")
 
-                    ApkCloner.clone(
-                        request = CloneRequest(
-                            sourceApk = File(target.sourceApkPath),
-                            newPackageName = newPackageName,
-                            newAppLabel = newLabel,
-                            permissionsToRemove = permissionsToRemove,
-                            componentsToRemove = componentsToRemove,
-                            cloneId = cloneId,
-                            newIconBytes = newIconBytes,
-                            additionalSplitApks = target.splitApkPaths.map { File(it) },
-                            hooks = if (hooks.isAnyEnabled) {
-                                ManifestPatcher.HookOptions(
-                                    localeTag = hooks.localeTag,
-                                    timeZoneId = hooks.timeZoneId,
-                                    blockScreenshots = hooks.blockScreenshots,
-                                    forceDarkMode = hooks.forceDarkMode,
-                                    incognitoWipe = hooks.incognitoWipe,
-                                    appLock = hooks.appLock,
-                                    proxyHost = hooks.proxyHost,
-                                    proxyPort = hooks.proxyPort,
-                                    proxyType = if (hooks.proxyIsSocks) ManifestPatcher.ProxyKind.SOCKS else ManifestPatcher.ProxyKind.HTTP,
-                                    spoofIdentifiers = hooks.spoofIdentifiers,
-                                    fakeLocation = hooks.fakeLocation,
-                                    fakeLatitude = hooks.fakeLatitude,
-                                    fakeLongitude = hooks.fakeLongitude,
-                                )
-                            } else {
-                                null
-                            },
-                        ),
-                        outputApk = output,
-                        keystoreFile = keystoreFile,
+                    val request = CloneRequest(
+                        sourceApk = File(target.sourceApkPath),
+                        newPackageName = newPackageName,
+                        newAppLabel = newLabel,
+                        permissionsToRemove = permissionsToRemove,
+                        componentsToRemove = componentsToRemove,
+                        cloneId = cloneId,
+                        newIconBytes = newIconBytes,
+                        additionalSplitApks = target.splitApkPaths.map { File(it) },
+                        hooks = if (hooks.isAnyEnabled) {
+                            ManifestPatcher.HookOptions(
+                                localeTag = hooks.localeTag,
+                                timeZoneId = hooks.timeZoneId,
+                                blockScreenshots = hooks.blockScreenshots,
+                                forceDarkMode = hooks.forceDarkMode,
+                                incognitoWipe = hooks.incognitoWipe,
+                                appLock = hooks.appLock,
+                                proxyHost = hooks.proxyHost,
+                                proxyPort = hooks.proxyPort,
+                                proxyType = if (hooks.proxyIsSocks) ManifestPatcher.ProxyKind.SOCKS else ManifestPatcher.ProxyKind.HTTP,
+                                spoofIdentifiers = hooks.spoofIdentifiers,
+                                fakeLocation = hooks.fakeLocation,
+                                fakeLatitude = hooks.fakeLatitude,
+                                fakeLongitude = hooks.fakeLongitude,
+                            )
+                        } else {
+                            null
+                        },
                     )
-                    output
+
+                    ApkCloner.clone(request = request, outputApk = output, keystoreFile = keystoreFile)
+
+                    val report = TransparencyReport.generate(
+                        sourcePackageName = target.packageName,
+                        sourceLabel = target.label,
+                        request = request,
+                    )
+                    val reportFile = File(outputDir, "$newPackageName.transparency.txt")
+                    reportFile.writeText(report)
+
+                    output to reportFile
                 }
-                _uiState.value = CloneUiState.Success(outputApk)
+                _uiState.value = CloneUiState.Success(outputApk, reportFile)
             } catch (t: Throwable) {
                 _uiState.value = CloneUiState.Error(t.message ?: t.toString())
             }
