@@ -49,6 +49,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.provider.OpenableColumns
 import com.immensly.apk.PermissionUsageAnalyzer
+import com.immensly.apk.HealthCheckAnalyzer
 
 class MainActivity : ComponentActivity() {
     private val viewModel: CloneViewModel by viewModels()
@@ -74,6 +75,7 @@ fun ImmenslyApp(viewModel: CloneViewModel) {
     val importedApp by viewModel.importedApp.collectAsStateWithLifecycle()
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
     val permissionReport by viewModel.permissionReport.collectAsStateWithLifecycle()
+    val healthReport by viewModel.healthReport.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<InstalledApp?>(null) }
     var profileToApply by remember { mutableStateOf<CloneProfile?>(null) }
     val context = LocalContext.current
@@ -83,7 +85,7 @@ fun ImmenslyApp(viewModel: CloneViewModel) {
     }
 
     LaunchedEffect(selected) {
-        selected?.let { viewModel.analyzePermissions(it) }
+        selected?.let { viewModel.analyzePermissions(it); viewModel.runHealthCheck(it) }
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -128,6 +130,7 @@ fun ImmenslyApp(viewModel: CloneViewModel) {
                     initialProfile = profileToApply,
                     initialIconBytes = profileToApply?.let { viewModel.loadProfileIcon(current.packageName) },
                     permissionReport = permissionReport,
+                    healthReport = healthReport,
                     onBack = { selected = null; profileToApply = null; viewModel.resetState(); viewModel.clearImportedApp() },
                     onClone = { label, perms, icon, hooks -> viewModel.cloneApp(current, label, perms, icon, hooks = hooks) },
                     onSaveProfile = { label, perms, icon, hooks ->
@@ -199,6 +202,7 @@ private fun CloneOptionsScreen(
     initialProfile: CloneProfile?,
     initialIconBytes: ByteArray?,
     permissionReport: List<PermissionUsageAnalyzer.PermissionUsage>,
+    healthReport: List<HealthCheckAnalyzer.Finding>,
     onBack: () -> Unit,
     onClone: (newLabel: String, permissionsToRemove: Set<String>, newIconBytes: ByteArray?, hooks: HookUiOptions) -> Unit,
     onSaveProfile: (newLabel: String, permissionsToRemove: Set<String>, newIconBytes: ByteArray?, hooks: HookUiOptions) -> Unit,
@@ -236,6 +240,16 @@ private fun CloneOptionsScreen(
     ) {
         TextButton(onClick = onBack) { Text("< Back") }
         Text("Cloning ${app.label} (${app.packageName})")
+
+        if (healthReport.isNotEmpty()) {
+            Text("Compatibility check", style = MaterialTheme.typography.titleSmall)
+            for (finding in healthReport) {
+                val prefix = if (finding.severity == HealthCheckAnalyzer.Severity.WARNING) "\u26A0" else "\u2139"
+                Text("$prefix ${finding.title}", style = MaterialTheme.typography.bodyMedium)
+                Text(finding.detail, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
         TextField(value = label, onValueChange = { label = it }, label = { Text("New app name") })
 
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

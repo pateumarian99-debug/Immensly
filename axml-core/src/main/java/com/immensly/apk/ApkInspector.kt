@@ -18,7 +18,14 @@ object ApkInspector {
         }
         if (permissions.isEmpty()) return emptyList()
 
-        val dexFiles = (listOf(baseApk) + splitApks).flatMap { apk ->
+        return PermissionUsageAnalyzer.analyze(permissions, extractDexFiles(baseApk, splitApks))
+    }
+
+    fun inspectHealth(baseApk: File, splitApks: List<File> = emptyList()): List<HealthCheckAnalyzer.Finding> =
+        HealthCheckAnalyzer.analyze(extractDexFiles(baseApk, splitApks))
+
+    private fun extractDexFiles(baseApk: File, splitApks: List<File>): List<ByteArray> =
+        (listOf(baseApk) + splitApks).flatMap { apk ->
             ZipFile(apk).use { zip ->
                 zip.entries().asSequence()
                     .filter { !it.isDirectory && it.name.matches(Regex("classes\\d*\\.dex")) }
@@ -26,6 +33,4 @@ object ApkInspector {
                     .toList()
             }
         }
-        return PermissionUsageAnalyzer.analyze(permissions, dexFiles)
-    }
 }

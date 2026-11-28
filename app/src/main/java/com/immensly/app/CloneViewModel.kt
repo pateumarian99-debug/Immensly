@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.immensly.apk.ApkCloner
 import com.immensly.apk.ApkInspector
 import com.immensly.apk.CloneRequest
+import com.immensly.apk.HealthCheckAnalyzer
 import com.immensly.apk.PermissionUsageAnalyzer
 import com.immensly.apk.SplitPackageImporter
 import com.immensly.apk.TransparencyReport
@@ -68,6 +69,10 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
     /** Static permission-usage analysis for whichever app's options screen is currently open. */
     val permissionReport: StateFlow<List<PermissionUsageAnalyzer.PermissionUsage>> = _permissionReport.asStateFlow()
 
+    private val _healthReport = MutableStateFlow<List<HealthCheckAnalyzer.Finding>>(emptyList())
+    /** Pre-clone compatibility findings for whichever app's options screen is currently open. */
+    val healthReport: StateFlow<List<HealthCheckAnalyzer.Finding>> = _healthReport.asStateFlow()
+
     fun analyzePermissions(app: InstalledApp) {
         _permissionReport.value = emptyList()
         viewModelScope.launch(Dispatchers.IO) {
@@ -75,6 +80,16 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
                 ApkInspector.inspectPermissions(File(app.sourceApkPath), app.splitApkPaths.map { File(it) })
             }.getOrDefault(emptyList())
             _permissionReport.value = report
+        }
+    }
+
+    fun runHealthCheck(app: InstalledApp) {
+        _healthReport.value = emptyList()
+        viewModelScope.launch(Dispatchers.IO) {
+            val report = runCatching {
+                ApkInspector.inspectHealth(File(app.sourceApkPath), app.splitApkPaths.map { File(it) })
+            }.getOrDefault(emptyList())
+            _healthReport.value = report
         }
     }
 
