@@ -226,6 +226,24 @@ object ManifestPatcher {
         return readOriginalPackageName(data, StringPool.parse(data, poolOffset))
     }
 
+    /** Reads every `<uses-permission android:name="...">` value from a binary manifest. */
+    fun readUsesPermissions(data: ByteArray): List<String> {
+        val poolOffset = findChunk(data, ResChunkTypes.RES_STRING_POOL_TYPE)!!.offset
+        val pool = StringPool.parse(data, poolOffset)
+        val result = mutableListOf<String>()
+        walkElements(data, pool) { tag, attrs ->
+            if (tag == "uses-permission" || tag == "uses-permission-sdk-23") {
+                for (a in attrs) {
+                    if (pool.get(a.nameIdx) == "name") {
+                        result.add(pool.get(a.stringIdx))
+                    }
+                }
+            }
+            true
+        }
+        return result
+    }
+
     /** Test-only convenience: reads just the `<manifest package>` attribute from any manifest bytes. */
     internal fun readOriginalPackageNameForTest(data: ByteArray): String? = readPackageName(data)
 

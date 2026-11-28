@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ListItem
@@ -46,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.provider.OpenableColumns
+import com.immensly.apk.PermissionUsageAnalyzer
 
 class MainActivity : ComponentActivity() {
     private val viewModel: CloneViewModel by viewModels()
@@ -70,12 +73,17 @@ fun ImmenslyApp(viewModel: CloneViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val importedApp by viewModel.importedApp.collectAsStateWithLifecycle()
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
+    val permissionReport by viewModel.permissionReport.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<InstalledApp?>(null) }
     var profileToApply by remember { mutableStateOf<CloneProfile?>(null) }
     val context = LocalContext.current
 
     LaunchedEffect(importedApp) {
         importedApp?.let { selected = it }
+    }
+
+    LaunchedEffect(selected) {
+        selected?.let { viewModel.analyzePermissions(it) }
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -101,6 +109,7 @@ fun ImmenslyApp(viewModel: CloneViewModel) {
                     uiState = uiState,
                     initialProfile = profileToApply,
                     initialIconBytes = profileToApply?.let { viewModel.loadProfileIcon(current.packageName) },
+                    permissionReport = permissionReport,
                     onBack = { selected = null; profileToApply = null; viewModel.resetState(); viewModel.clearImportedApp() },
                     onClone = { label, perms, icon, hooks -> viewModel.cloneApp(current, label, perms, icon, hooks = hooks) },
                     onSaveProfile = { label, perms, icon, hooks ->
@@ -167,6 +176,7 @@ private fun CloneOptionsScreen(
     uiState: CloneUiState,
     initialProfile: CloneProfile?,
     initialIconBytes: ByteArray?,
+    permissionReport: List<PermissionUsageAnalyzer.PermissionUsage>,
     onBack: () -> Unit,
     onClone: (newLabel: String, permissionsToRemove: Set<String>, newIconBytes: ByteArray?, hooks: HookUiOptions) -> Unit,
     onSaveProfile: (newLabel: String, permissionsToRemove: Set<String>, newIconBytes: ByteArray?, hooks: HookUiOptions) -> Unit,
@@ -174,6 +184,7 @@ private fun CloneOptionsScreen(
     val savedHooks = initialProfile?.hooks
     var label by remember { mutableStateOf(initialProfile?.label ?: (app.label + " Clone")) }
     var iconBytes by remember { mutableStateOf(initialIconBytes) }
+    var permissionsToRemove by remember(app.packageName) { mutableStateOf(initialProfile?.permissionsToRemove ?: emptySet()) }
     var appLock by remember { mutableStateOf(savedHooks?.appLock ?: false) }
     var incognitoWipe by remember { mutableStateOf(savedHooks?.incognitoWipe ?: false) }
     var blockScreenshots by remember { mutableStateOf(savedHooks?.blockScreenshots ?: false) }
@@ -195,7 +206,12 @@ private fun CloneOptionsScreen(
         }
     }
 
-    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier = Modifier
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         TextButton(onClick = onBack) { Text("< Back") }
         Text("Cloning ${app.label} (${app.packageName})")
         TextField(value = label, onValueChange = { label = it }, label = { Text("New app name") })
@@ -210,6 +226,33 @@ private fun CloneOptionsScreen(
             }
             TextButton(onClick = { pickIconLauncher.launch("image/*") }) {
                 Text(if (iconBytes == null) "Pick custom icon (optional)" else "Change icon")
+            }
+        }
+
+        if (permissionReport.isNotEmpty()) {
+            Text("Permissions", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Static analysis of the app's own bytecode - \"Likely unused\" means no matching API call " +
+                    "was found, but reflection/native code can't be seen. Review before removing.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            for (usage in permissionReport) {
+                val statusLabel = when (usage.status) {
+                    PermissionUsageAnalyzer.UsageStatus.USED -> "used"
+                    PermissionUsageAnalyzer.UsageStatus.LIKELY_UNUSED -> "likely unused"
+                    PermissionUsageAnalyzer.UsageStatus.NOT_ANALYZED -> "not analyzed"
+                }
+                ToggleRow(
+                    label = "Remove ${usage.permission.substringAfterLast('.')} ($statusLabel)",
+                    checked = usage.permission in permissionsToRemove,
+                    onCheckedChange = { checked ->
+                        permissionsToRemove = if (checked) {
+                            permissionsToRemove + usage.permission
+                        } else {
+                            permissionsToRemove - usage.permission
+                        }
+                    },
+                )
             }
         }
 
@@ -281,7 +324,7 @@ private fun CloneOptionsScreen(
             fakeLongitude = fakeLongitude.toDoubleOrNull(),
         )
 
-        TextButton(onClick = { onSaveProfile(label, emptySet(), iconBytes, buildHooks()) }) {
+        TextButton(onClick = { onSaveProfile(label, permissionsToRemove, iconBytes, buildHooks()) }) {
             Text("Save these settings as a profile for ${app.label}")
         }
         Text(
@@ -291,7 +334,7 @@ private fun CloneOptionsScreen(
 
         when (uiState) {
             is CloneUiState.Idle -> {
-                Button(onClick = { onClone(label, emptySet(), iconBytes, buildHooks()) }) { Text("Create clone") }
+                Button(onClick = { onClone(label, permissionsToRemove, iconBytes, buildHooks()) }) { Text("Create clone") }
             }
             is CloneUiState.Loading -> {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

@@ -5,7 +5,9 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.immensly.apk.ApkCloner
+import com.immensly.apk.ApkInspector
 import com.immensly.apk.CloneRequest
+import com.immensly.apk.PermissionUsageAnalyzer
 import com.immensly.apk.SplitPackageImporter
 import com.immensly.axml.ManifestPatcher
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +62,20 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
     private val _profiles = MutableStateFlow<Map<String, CloneProfile>>(emptyMap())
     /** Saved clone profiles keyed by source package name, for apps that have one. */
     val profiles: StateFlow<Map<String, CloneProfile>> = _profiles.asStateFlow()
+
+    private val _permissionReport = MutableStateFlow<List<PermissionUsageAnalyzer.PermissionUsage>>(emptyList())
+    /** Static permission-usage analysis for whichever app's options screen is currently open. */
+    val permissionReport: StateFlow<List<PermissionUsageAnalyzer.PermissionUsage>> = _permissionReport.asStateFlow()
+
+    fun analyzePermissions(app: InstalledApp) {
+        _permissionReport.value = emptyList()
+        viewModelScope.launch(Dispatchers.IO) {
+            val report = runCatching {
+                ApkInspector.inspectPermissions(File(app.sourceApkPath), app.splitApkPaths.map { File(it) })
+            }.getOrDefault(emptyList())
+            _permissionReport.value = report
+        }
+    }
 
     fun loadInstalledApps() {
         viewModelScope.launch(Dispatchers.IO) {
