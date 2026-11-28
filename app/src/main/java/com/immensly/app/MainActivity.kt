@@ -93,6 +93,10 @@ fun ImmenslyApp(viewModel: CloneViewModel) {
         }
     }
 
+    val importProfileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) viewModel.importProfileFile(uri)
+    }
+
     Scaffold(topBar = { TopAppBar(title = { Text("Immensly") }) }) { padding ->
         Column(modifier = Modifier.padding(padding)) {
             val current = selected
@@ -103,6 +107,20 @@ fun ImmenslyApp(viewModel: CloneViewModel) {
                     onSelect = { selected = it; profileToApply = null },
                     onReapply = { selected = it; profileToApply = profiles[it.packageName] },
                     onImportFile = { importLauncher.launch(arrayOf("*/*")) },
+                    onImportProfile = { importProfileLauncher.launch(arrayOf("*/*")) },
+                    onExportProfile = { app ->
+                        val file = viewModel.exportProfile(app.packageName)
+                        if (file != null) {
+                            val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                            val intent = Intent(Intent.ACTION_SEND).apply {
+                                type = "application/json"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                putExtra(Intent.EXTRA_SUBJECT, "Immensly profile: ${app.label}")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(intent, "Share clone profile"))
+                        }
+                    },
                 )
                 else -> CloneOptionsScreen(
                     app = current,
@@ -149,9 +167,12 @@ private fun AppListScreen(
     onSelect: (InstalledApp) -> Unit,
     onReapply: (InstalledApp) -> Unit,
     onImportFile: () -> Unit,
+    onImportProfile: () -> Unit,
+    onExportProfile: (InstalledApp) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         TextButton(onClick = onImportFile) { Text("Import .apk / .apks / .xapk file") }
+        TextButton(onClick = onImportProfile) { Text("Import clone profile (.immprofile)") }
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             items(apps) { app ->
                 ListItem(
@@ -163,6 +184,7 @@ private fun AppListScreen(
                     TextButton(onClick = { onSelect(app) }) { Text("Clone") }
                     if (profiles.containsKey(app.packageName)) {
                         TextButton(onClick = { onReapply(app) }) { Text("Reapply saved profile") }
+                        TextButton(onClick = { onExportProfile(app) }) { Text("Export profile") }
                     }
                 }
             }

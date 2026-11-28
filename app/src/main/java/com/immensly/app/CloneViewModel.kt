@@ -123,6 +123,26 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
     fun loadProfileIcon(sourcePackageName: String): ByteArray? =
         CloneProfileStore.loadIcon(getApplication(), sourcePackageName)
 
+    /** Produces a single shareable file bundling a saved profile's settings + icon; null if none is saved. */
+    fun exportProfile(sourcePackageName: String): File? =
+        CloneProfileStore.exportProfile(getApplication(), sourcePackageName)
+
+    /** Imports a `.immprofile` file previously produced by [exportProfile] (e.g. shared from another device). */
+    fun importProfileFile(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val profile = withContext(Dispatchers.IO) {
+                    val bytes = getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: error("couldn't read the picked file")
+                    CloneProfileStore.importProfileBundle(getApplication(), bytes)
+                }
+                _profiles.value = _profiles.value + (profile.sourcePackageName to profile)
+            } catch (t: Throwable) {
+                _uiState.value = CloneUiState.Error(t.message ?: t.toString())
+            }
+        }
+    }
+
     /**
      * Imports a single `.apk`, or a split bundle (`.apks`/`.xapk`/any zip of `.apk`
      * entries) picked by the user, so it can be cloned the same way as an installed app.

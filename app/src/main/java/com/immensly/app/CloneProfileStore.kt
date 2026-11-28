@@ -1,6 +1,7 @@
 package com.immensly.app
 
 import android.content.Context
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -24,15 +25,19 @@ object CloneProfileStore {
     private fun iconFile(context: Context, packageName: String): File =
         File(profilesDir(context), "${sanitize(packageName)}.png")
 
-    fun save(context: Context, profile: CloneProfile, iconBytes: ByteArray?) {
+    /** Builds the on-disk/export JSON for a profile. [iconBytes] is embedded inline (base64) only when exporting. */
+    private fun toJson(profile: CloneProfile, hasIcon: Boolean, embeddedIconBytes: ByteArray?): JSONObject {
         val hooks = profile.hooks
-        val json = JSONObject().apply {
+        return JSONObject().apply {
             put("sourcePackageName", profile.sourcePackageName)
             put("label", profile.label)
             put("permissionsToRemove", JSONArray(profile.permissionsToRemove.toList()))
             put("componentsToRemove", JSONArray(profile.componentsToRemove.toList()))
             put("savedAt", profile.savedAt)
-            put("hasIcon", iconBytes != null || profile.hasIcon)
+            put("hasIcon", hasIcon)
+            if (embeddedIconBytes != null) {
+                put("iconBase64", Base64.encodeToString(embeddedIconBytes, Base64.NO_WRAP))
+            }
             put(
                 "hooks",
                 JSONObject().apply {
@@ -52,6 +57,10 @@ object CloneProfileStore {
                 },
             )
         }
+    }
+
+    fun save(context: Context, profile: CloneProfile, iconBytes: ByteArray?) {
+        val json = toJson(profile, hasIcon = iconBytes != null || profile.hasIcon, embeddedIconBytes = null)
         jsonFile(context, profile.sourcePackageName).writeText(json.toString())
 
         if (iconBytes != null) {
@@ -62,7 +71,7 @@ object CloneProfileStore {
     fun loadAll(context: Context): List<CloneProfile> {
         val dir = profilesDir(context)
         return dir.listFiles { f -> f.extension == "json" }
-            ?.mapNotNull { runCatching { parse(it) }.getOrNull() }
+            ?.mapNotNull { runCatching { parse(it.readText()) }.getOrNull()?.first }
             ?.sortedByDescending { it.savedAt }
             ?: emptyList()
     }
@@ -77,8 +86,34 @@ object CloneProfileStore {
         iconFile(context, packageName).delete()
     }
 
-    private fun parse(file: File): CloneProfile {
-        val json = JSONObject(file.readText())
+    /**
+     * Writes a single self-contained `.immprofile` (JSON, icon embedded as base64) file
+     * for the given profile under `cacheDir/exports/`, ready to be shared via an Intent.
+     * Returns null if no profile is saved for [packageName].
+     */
+    fun exportProfile(context: Context, packageName: String): File? {
+        val profileFile = jsonFile(context, packageName)
+        if (!profileFile.exists()) return null
+        val (profile, _) = runCatching { parse(profileFile.readText()) }.getOrNull() ?: return null
+        val iconBytes = loadIcon(context, packageName)
+
+        val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val exportFile = File(exportsDir, "${sanitize(packageName)}.immprofile")
+        val json = toJson(profile, hasIcon = iconBytes != null, embeddedIconBytes = iconBytes)
+        exportFile.writeText(json.toString())
+        return exportFile
+    }
+
+    /** Parses and saves a `.immprofile` bundle previously produced by [exportProfile]. Returns the imported profile. */
+    fun importProfileBundle(context: Context, bundleBytes: ByteArray): CloneProfile {
+        val (profile, iconBytes) = parse(bundleBytes.toString(Charsets.UTF_8))
+        save(context, profile, iconBytes)
+        return profile
+    }
+
+    /** Returns the profile and any embedded/sibling icon bytes described by [json]. */
+    private fun parse(jsonText: String): Pair<CloneProfile, ByteArray?> {
+        val json = JSONObject(jsonText)
         val hooksJson = json.getJSONObject("hooks")
         fun JSONObject.stringOrNull(key: String): String? = if (isNull(key)) null else getString(key)
         fun JSONObject.intOrNull(key: String): Int? = if (isNull(key)) null else getInt(key)
@@ -100,7 +135,7 @@ object CloneProfileStore {
             fakeLatitude = hooksJson.doubleOrNull("fakeLatitude"),
             fakeLongitude = hooksJson.doubleOrNull("fakeLongitude"),
         )
-        return CloneProfile(
+        val profile = CloneProfile(
             sourcePackageName = json.getString("sourcePackageName"),
             label = json.getString("label"),
             permissionsToRemove = json.getJSONArray("permissionsToRemove").toStringSet(),
@@ -109,5 +144,7 @@ object CloneProfileStore {
             hasIcon = json.optBoolean("hasIcon", false),
             savedAt = json.getLong("savedAt"),
         )
+        val iconBytes = if (json.has("iconBase64")) Base64.decode(json.getString("iconBase64"), Base64.NO_WRAP) else null
+        return profile to iconBytes
     }
 }
