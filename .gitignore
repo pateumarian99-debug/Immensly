@@ -1,0 +1,19 @@
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# gradle
+.gradle/
+build/
+local.properties
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Keystores (never commit signing material)
+*.jks
+*.p12
+*.keystore
