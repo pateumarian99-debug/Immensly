@@ -14,19 +14,25 @@ data class CloneRequest(
     val permissionsToRemove: Set<String> = emptySet(),
     /** Unique per clone, e.g. a short random/incrementing id, to avoid provider authority collisions. */
     val cloneId: String,
+    /** Raw bytes of a replacement launcher icon (PNG/WEBP). See [IconReplacer] for support limits. */
+    val newIconBytes: ByteArray? = null,
 )
 
 object ApkCloner {
     private const val MANIFEST_ENTRY = "AndroidManifest.xml"
+    private const val RESOURCES_ENTRY = "resources.arsc"
 
     /**
      * Produces a signed, installable clone APK at [outputApk].
      * [keystoreFile] is the single signing identity reused for every clone this app builds.
      */
     fun clone(request: CloneRequest, outputApk: File, keystoreFile: File) {
-        val originalManifestBytes = ZipFile(request.sourceApk).use { zip ->
-            val entry = zip.getEntry(MANIFEST_ENTRY) ?: error("source APK has no AndroidManifest.xml")
-            zip.getInputStream(entry).use { it.readBytes() }
+        val originalManifestBytes: ByteArray
+        val resourcesArsc: ByteArray?
+        ZipFile(request.sourceApk).use { zip ->
+            val manifestEntry = zip.getEntry(MANIFEST_ENTRY) ?: error("source APK has no AndroidManifest.xml")
+            originalManifestBytes = zip.getInputStream(manifestEntry).use { it.readBytes() }
+            resourcesArsc = zip.getEntry(RESOURCES_ENTRY)?.let { zip.getInputStream(it).use { s -> s.readBytes() } }
         }
 
         val patchedManifest = ManifestPatcher.patch(
@@ -39,12 +45,18 @@ object ApkCloner {
             ),
         )
 
+        val replacements = mutableMapOf(MANIFEST_ENTRY to patchedManifest)
+        if (request.newIconBytes != null && resourcesArsc != null) {
+            val iconPaths = IconReplacer.resolveReplaceableIconPaths(originalManifestBytes, resourcesArsc)
+            for (path in iconPaths) replacements[path] = request.newIconBytes
+        }
+
         val unsignedApk = File.createTempFile("immensly-unsigned", ".apk", outputApk.parentFile)
         try {
             ApkZipRewriter.rewrite(
                 sourceApk = request.sourceApk,
                 outputApk = unsignedApk,
-                replacements = mapOf(MANIFEST_ENTRY to patchedManifest),
+                replacements = replacements,
             )
 
             val identity = KeystoreManager.loadOrCreate(keystoreFile)
@@ -54,3 +66,4 @@ object ApkCloner {
         }
     }
 }
+

@@ -35,7 +35,12 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun cloneApp(target: InstalledApp, newLabel: String, permissionsToRemove: Set<String>) {
+    fun cloneApp(
+        target: InstalledApp,
+        newLabel: String,
+        permissionsToRemove: Set<String>,
+        newIconBytes: ByteArray? = null,
+    ) {
         viewModelScope.launch {
             _uiState.value = CloneUiState.Loading
             try {
@@ -54,6 +59,7 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
                             newAppLabel = newLabel,
                             permissionsToRemove = permissionsToRemove,
                             cloneId = cloneId,
+                            newIconBytes = newIconBytes,
                         ),
                         outputApk = output,
                         keystoreFile = keystoreFile,

@@ -24,8 +24,17 @@ separately installed APK for each clone:
      namespace. Already-fully-qualified names are left alone for the same reason.
    - `<provider android:authorities>` gets a per-clone suffix so multiple clones can be
      installed without authority collisions.
-   - `<uses-permission android:name>` entries you choose to strip are redirected to a
-     no-op placeholder permission, neutralizing them without restructuring the XML tree.
+   - `<uses-permission>` elements you choose to strip are **structurally deleted** from
+     the XML node tree (not just neutralized) by `ElementPruner`, which walks the node
+     chunk stream and drops a whole start→end subtree while copying everything else
+     through byte-for-byte, then fixes up the outer chunk's total size.
+   - Custom launcher icon: `ManifestPatcher.findApplicationIconResourceId()` resolves
+     the `<application android:icon>` attribute to its resource id, `ResourceTableIndex`
+     resolves that id against `resources.arsc` to the icon's file path(s) per
+     density/config, and `IconReplacer` overwrites those zip entries' raw bytes with a
+     user-picked image — `resources.arsc` itself is never touched. Adaptive icons
+     (`mipmap-anydpi-v26/ic_launcher.xml` pointing at separate vector foreground/
+     background layers) aren't rewritten yet; see roadmap below.
 3. Repackage the zip, dropping the original v1 signing files.
 4. Re-sign with a self-signed key this app generates once and reuses for every clone
    (`axml-core`'s `KeystoreManager`, via Bouncy Castle + Google's own `apksig` library).
@@ -58,13 +67,14 @@ build-tools 35.0.0, JDK 11+.
 Implemented (MVP):
 - [x] Multi-clone via unique package name per clone
 - [x] Custom app label
-- [x] Permission stripping (neutralized, not structurally removed)
+- [x] Custom app icon (file-based bitmap icons; adaptive-icon XML not yet supported)
+- [x] True structural permission removal (whole-element deletion, not neutralization)
 - [x] Provider authority de-duplication
 - [x] Self-signed re-signing (v1/v2/v3)
 
 Not yet implemented — tracked here rather than promised as done:
-- [ ] Custom icon (needs `resources.arsc` patching or a replacement image swap, not just manifest edits)
-- [ ] True structural permission/component removal (currently neutralized in place; full removal needs a general node-deletion pass that rebuilds chunk offsets)
+- [ ] Adaptive icon support (`mipmap-anydpi-v26/ic_launcher.xml` foreground/background layers)
+- [ ] Structural component removal (activities/services/receivers) using the same `ElementPruner` mechanism as permissions — not yet exposed via `CloneRequest`/UI
 - [ ] Identity spoofing (Android ID, IMEI-class identifiers, locale, timezone) — requires runtime hooking or bytecode patching of `classes.dex`, not manifest-level
 - [ ] Location spoofing
 - [ ] App lock (PIN/biometric) and decoy icon — needs injecting a gate `Activity` into the clone, i.e. `classes.dex` patching

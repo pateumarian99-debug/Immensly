@@ -20,8 +20,6 @@ object ManifestPatcher {
         "activity", "activity-alias", "service", "receiver", "provider",
     )
 
-    private const val NOOP_PERMISSION_PREFIX = "com.immensly.clone.blocked."
-
     data class Options(
         val newPackageName: String,
         val newAppLabel: String? = null,
@@ -34,14 +32,24 @@ object ManifestPatcher {
         require(manifestBytes.size >= 8) { "manifest too small" }
         require(u16(manifestBytes, 0) == ResChunkTypes.RES_XML_TYPE) { "not a binary AndroidManifest.xml" }
 
-        val stringPoolInfo = findChunk(manifestBytes, ResChunkTypes.RES_STRING_POOL_TYPE)
-            ?: error("string pool chunk not found")
-        val pool = StringPool.parse(manifestBytes, stringPoolInfo.offset)
+        // Structurally drop any <uses-permission> whose name is being removed, rather than
+        // just neutralizing its value - this physically deletes the element subtree.
+        val pruned = if (options.permissionsToRemove.isEmpty()) {
+            manifestBytes
+        } else {
+            ElementPruner.prune(manifestBytes) { tag, attrValues ->
+                tag == "uses-permission" && attrValues["name"] in options.permissionsToRemove
+            }
+        }
 
-        val originalPackageName = readOriginalPackageName(manifestBytes, pool)
+        val stringPoolInfo = findChunk(pruned, ResChunkTypes.RES_STRING_POOL_TYPE)
+            ?: error("string pool chunk not found")
+        val pool = StringPool.parse(pruned, stringPoolInfo.offset)
+
+        val originalPackageName = readOriginalPackageName(pruned, pool)
             ?: error("manifest <manifest> element has no package attribute")
 
-        val patched = manifestBytes.copyOf()
+        val patched = pruned.copyOf()
         mutateNodes(patched, pool, originalPackageName, options)
 
         val newPoolBytes = pool.toChunkBytes()
@@ -49,6 +57,12 @@ object ManifestPatcher {
     }
 
     // ---- pass 1: read the original package name before any mutation ----
+
+    /** Test-only convenience: reads just the `<manifest package>` attribute from any manifest bytes. */
+    internal fun readOriginalPackageNameForTest(data: ByteArray): String? {
+        val poolOffset = findChunk(data, ResChunkTypes.RES_STRING_POOL_TYPE)!!.offset
+        return readOriginalPackageName(data, StringPool.parse(data, poolOffset))
+    }
 
     private fun readOriginalPackageName(data: ByteArray, pool: StringPool): String? {
         var result: String? = null
@@ -58,6 +72,25 @@ object ManifestPatcher {
                     if (pool.get(a.nameIdx) == "package") {
                         result = pool.get(a.stringIdx)
                         return@walkElements false // stop walking, we're done
+                    }
+                }
+            }
+            true
+        }
+        return result
+    }
+
+    /** Finds the `<application android:icon>` resource id (a TYPE_REFERENCE value), if any. */
+    fun findApplicationIconResourceId(manifestBytes: ByteArray): Int? {
+        var result: Int? = null
+        val poolOffset = findChunk(manifestBytes, ResChunkTypes.RES_STRING_POOL_TYPE)!!.offset
+        val pool = StringPool.parse(manifestBytes, poolOffset)
+        walkElements(manifestBytes) { tag, attrs ->
+            if (tag == "application") {
+                for (a in attrs) {
+                    if (pool.get(a.nameIdx) == "icon" && a.dataType == ResChunkTypes.TYPE_REFERENCE) {
+                        result = a.data
+                        return@walkElements false
                     }
                 }
             }
@@ -101,13 +134,6 @@ object ManifestPatcher {
                             .joinToString(";") { "$it.${options.authoritySuffix}" }
                         writeStringAttr(data, a, pool.append(suffixed))
                     }
-
-                    tag == "uses-permission" && attrName == "name" -> {
-                        val current = pool.get(a.stringIdx)
-                        if (current in options.permissionsToRemove) {
-                            writeStringAttr(data, a, pool.append(NOOP_PERMISSION_PREFIX + current))
-                        }
-                    }
                 }
             }
             true
@@ -122,7 +148,15 @@ object ManifestPatcher {
 
     // ---- generic chunk/tree walking ----
 
-    private class Attr(val nameIdx: Int, val stringIdx: Int, val rawValueOffset: Int, val dataTypeOffset: Int, val dataOffset: Int)
+    private class Attr(
+        val nameIdx: Int,
+        val stringIdx: Int,
+        val rawValueOffset: Int,
+        val dataTypeOffset: Int,
+        val dataOffset: Int,
+        val dataType: Int,
+        val data: Int,
+    )
 
     private data class ChunkInfo(val offset: Int, val size: Int)
 
@@ -171,7 +205,8 @@ object ManifestPatcher {
                     val dataType = data[dataTypeOff].toInt() and 0xFF
                     // Only TYPE_STRING attributes carry a pool index we can safely repoint.
                     val stringIdx = if (dataType == ResChunkTypes.TYPE_STRING) u32(data, dataOff) else rawValue
-                    attrs.add(Attr(attrNameIdx, stringIdx, rawValueOff, dataTypeOff, dataOff))
+                    val dataValue = u32(data, dataOff)
+                    attrs.add(Attr(attrNameIdx, stringIdx, rawValueOff, dataTypeOff, dataOff, dataType, dataValue))
                     attrOff += attributeSize
                 }
 
