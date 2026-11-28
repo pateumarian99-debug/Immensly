@@ -12,6 +12,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -133,8 +136,8 @@ fun ImmenslyApp(viewModel: CloneViewModel) {
                     healthReport = healthReport,
                     onBack = { selected = null; profileToApply = null; viewModel.resetState(); viewModel.clearImportedApp() },
                     onClone = { label, perms, icon, hooks -> viewModel.cloneApp(current, label, perms, icon, hooks = hooks) },
-                    onSaveProfile = { label, perms, icon, hooks ->
-                        viewModel.saveProfile(current.packageName, label, perms, emptySet(), hooks, icon)
+                    onSaveProfile = { label, perms, icon, hooks, tag, tagColor ->
+                        viewModel.saveProfile(current.packageName, label, perms, emptySet(), hooks, icon, tag, tagColor)
                     },
                 )
             }
@@ -173,14 +176,52 @@ private fun AppListScreen(
     onImportProfile: () -> Unit,
     onExportProfile: (InstalledApp) -> Unit,
 ) {
+    var query by remember { mutableStateOf("") }
+    val filteredApps = remember(apps, profiles, query) {
+        if (query.isBlank()) {
+            apps
+        } else {
+            val needle = query.trim()
+            apps.filter { app ->
+                app.label.contains(needle, ignoreCase = true) ||
+                    app.packageName.contains(needle, ignoreCase = true) ||
+                    profiles[app.packageName]?.tag?.contains(needle, ignoreCase = true) == true
+            }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         TextButton(onClick = onImportFile) { Text("Import .apk / .apks / .xapk file") }
         TextButton(onClick = onImportProfile) { Text("Import clone profile (.immprofile)") }
+        TextField(
+            value = query,
+            onValueChange = { query = it },
+            label = { Text("Search apps / tags") },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        )
         LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(apps) { app ->
+            items(filteredApps) { app ->
+                val tag = profiles[app.packageName]?.tag
+                val tagColor = profiles[app.packageName]?.tagColor
                 ListItem(
                     headlineContent = { Text(app.label) },
-                    supportingContent = { Text(app.packageName) },
+                    supportingContent = {
+                        Text(app.packageName + (tag?.let { "  \u2022  $it" } ?: ""))
+                    },
+                    leadingContent = if (tagColor != null) {
+                        {
+                            androidx.compose.foundation.layout.Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .background(
+                                        androidx.compose.ui.graphics.Color(tagColor.toInt()),
+                                        androidx.compose.foundation.shape.CircleShape,
+                                    ),
+                            )
+                        }
+                    } else {
+                        null
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row {
@@ -205,12 +246,21 @@ private fun CloneOptionsScreen(
     healthReport: List<HealthCheckAnalyzer.Finding>,
     onBack: () -> Unit,
     onClone: (newLabel: String, permissionsToRemove: Set<String>, newIconBytes: ByteArray?, hooks: HookUiOptions) -> Unit,
-    onSaveProfile: (newLabel: String, permissionsToRemove: Set<String>, newIconBytes: ByteArray?, hooks: HookUiOptions) -> Unit,
+    onSaveProfile: (
+        newLabel: String,
+        permissionsToRemove: Set<String>,
+        newIconBytes: ByteArray?,
+        hooks: HookUiOptions,
+        tag: String?,
+        tagColor: Long?,
+    ) -> Unit,
 ) {
     val savedHooks = initialProfile?.hooks
     var label by remember { mutableStateOf(initialProfile?.label ?: (app.label + " Clone")) }
     var iconBytes by remember { mutableStateOf(initialIconBytes) }
     var permissionsToRemove by remember(app.packageName) { mutableStateOf(initialProfile?.permissionsToRemove ?: emptySet()) }
+    var tag by remember { mutableStateOf(initialProfile?.tag ?: "") }
+    var tagColor by remember { mutableStateOf(initialProfile?.tagColor) }
     var appLock by remember { mutableStateOf(savedHooks?.appLock ?: false) }
     var incognitoWipe by remember { mutableStateOf(savedHooks?.incognitoWipe ?: false) }
     var blockScreenshots by remember { mutableStateOf(savedHooks?.blockScreenshots ?: false) }
@@ -360,7 +410,32 @@ private fun CloneOptionsScreen(
             fakeLongitude = fakeLongitude.toDoubleOrNull(),
         )
 
-        TextButton(onClick = { onSaveProfile(label, permissionsToRemove, iconBytes, buildHooks()) }) {
+        TextField(
+            value = tag,
+            onValueChange = { tag = it },
+            label = { Text("Tag (optional, e.g. Work, Gaming, Burner)") },
+        )
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val palette = listOf(0xFFE53935L, 0xFFFB8C00L, 0xFFFDD835L, 0xFF43A047L, 0xFF1E88E5L, 0xFF8E24AAL, 0xFF6D4C41L)
+            for (color in palette) {
+                val isSelected = tagColor == color
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .background(androidx.compose.ui.graphics.Color(color.toInt()), androidx.compose.foundation.shape.CircleShape)
+                        .then(
+                            if (isSelected) {
+                                Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, androidx.compose.foundation.shape.CircleShape)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .clickable { tagColor = if (isSelected) null else color },
+                )
+            }
+        }
+
+        TextButton(onClick = { onSaveProfile(label, permissionsToRemove, iconBytes, buildHooks(), tag.ifBlank { null }, tagColor) }) {
             Text("Save these settings as a profile for ${app.label}")
         }
         Text(

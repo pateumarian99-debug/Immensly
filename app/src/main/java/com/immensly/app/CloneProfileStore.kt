@@ -35,6 +35,8 @@ object CloneProfileStore {
             put("componentsToRemove", JSONArray(profile.componentsToRemove.toList()))
             put("savedAt", profile.savedAt)
             put("hasIcon", hasIcon)
+            put("tag", profile.tag)
+            put("tagColor", profile.tagColor ?: JSONObject.NULL)
             if (embeddedIconBytes != null) {
                 put("iconBase64", Base64.encodeToString(embeddedIconBytes, Base64.NO_WRAP))
             }
@@ -143,6 +145,8 @@ object CloneProfileStore {
             hooks = hooks,
             hasIcon = json.optBoolean("hasIcon", false),
             savedAt = json.getLong("savedAt"),
+            tag = if (json.has("tag") && !json.isNull("tag")) json.getString("tag") else null,
+            tagColor = if (json.has("tagColor") && !json.isNull("tagColor")) json.getLong("tagColor") else null,
         )
         val iconBytes = if (json.has("iconBase64")) Base64.decode(json.getString("iconBase64"), Base64.NO_WRAP) else null
         return profile to iconBytes

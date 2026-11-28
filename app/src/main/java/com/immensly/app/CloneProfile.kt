@@ -15,4 +15,8 @@ data class CloneProfile(
     val hooks: HookUiOptions = HookUiOptions(),
     val hasIcon: Boolean = false,
     val savedAt: Long = System.currentTimeMillis(),
+    /** Optional free-text label, e.g. "Work", "Gaming", "Burner" - shown as a colored badge and searchable. */
+    val tag: String? = null,
+    /** 0xAARRGGBB; null means "no color picked, use a neutral default". */
+    val tagColor: Long? = null,
 )

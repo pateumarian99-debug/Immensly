@@ -113,6 +113,8 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
         componentsToRemove: Set<String>,
         hooks: HookUiOptions,
         iconBytes: ByteArray?,
+        tag: String? = null,
+        tagColor: Long? = null,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val profile = CloneProfile(
@@ -122,6 +124,8 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
                 componentsToRemove = componentsToRemove,
                 hooks = hooks,
                 hasIcon = iconBytes != null,
+                tag = tag,
+                tagColor = tagColor,
             )
             CloneProfileStore.save(getApplication(), profile, iconBytes)
             _profiles.value = _profiles.value + (sourcePackageName to profile)
