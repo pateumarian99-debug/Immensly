@@ -44,10 +44,12 @@ data class HookUiOptions(
     val fakeLocation: Boolean = false,
     val fakeLatitude: Double? = null,
     val fakeLongitude: Double? = null,
+    val notifChannelIsolation: Boolean = false,
 ) {
     val isAnyEnabled: Boolean
         get() = localeTag != null || timeZoneId != null || blockScreenshots || forceDarkMode ||
-            incognitoWipe || appLock || (proxyHost != null && proxyPort != null) || spoofIdentifiers || fakeLocation
+            incognitoWipe || appLock || (proxyHost != null && proxyPort != null) || spoofIdentifiers || fakeLocation ||
+            notifChannelIsolation
 }
 
 class CloneViewModel(app: Application) : AndroidViewModel(app) {
@@ -256,6 +258,7 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
                                 fakeLocation = hooks.fakeLocation,
                                 fakeLatitude = hooks.fakeLatitude,
                                 fakeLongitude = hooks.fakeLongitude,
+                                notifChannelIsolation = hooks.notifChannelIsolation,
                             )
                         } else {
                             null

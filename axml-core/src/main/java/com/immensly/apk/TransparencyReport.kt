@@ -81,6 +81,12 @@ object TransparencyReport {
                 }
                 appendLine("- Fake GPS location: the app's location requests are redirected (inside the app's own dex) to $coords.")
             }
+            if (hooks.notifChannelIsolation) {
+                appendLine(
+                    "- Notification channel isolation: notification channels/groups this app creates are redirected " +
+                        "(inside the app's own dex) to prefix their display name with this clone's own app label.",
+                )
+            }
         }
         appendLine()
         appendLine("Everything else about the original app - its own code, assets, and remaining permissions - is unmodified.")

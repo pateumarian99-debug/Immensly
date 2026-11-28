@@ -48,6 +48,7 @@ public class HookApplication extends Application {
     private static final String META_FAKE_LOCATION = "immensly.fakeLocation";
     private static final String META_FAKE_LATITUDE = "immensly.fakeLatitude";
     private static final String META_FAKE_LONGITUDE = "immensly.fakeLongitude";
+    private static final String META_NOTIF_CHANNEL_ISOLATION = "immensly.notifChannelIsolation";
 
     private Bundle metaData;
     private Application delegate;
@@ -90,6 +91,10 @@ public class HookApplication extends Application {
             Double lat = metaData.containsKey(META_FAKE_LATITUDE) ? parseDoubleOrNull(metaData.getString(META_FAKE_LATITUDE)) : null;
             Double lon = metaData.containsKey(META_FAKE_LONGITUDE) ? parseDoubleOrNull(metaData.getString(META_FAKE_LONGITUDE)) : null;
             FakeLocation.init(base.getPackageName(), lat, lon);
+        }
+
+        if (metaData.getBoolean(META_NOTIF_CHANNEL_ISOLATION, false)) {
+            NotificationChannelIsolation.init(readOwnAppLabel(base));
         }
 
         super.attachBaseContext(wrapped);
@@ -183,6 +188,18 @@ public class HookApplication extends Application {
             return info.metaData != null ? info.metaData : new Bundle();
         } catch (PackageManager.NameNotFoundException e) {
             return new Bundle();
+        }
+    }
+
+    /** The clone's own (already-patched) app label, e.g. "Work WhatsApp", for use as a
+     *  display-name prefix - never the original, un-cloned app's label. */
+    private String readOwnAppLabel(Context context) {
+        try {
+            ApplicationInfo info = context.getPackageManager().getApplicationInfo(
+                    context.getPackageName(), PackageManager.GET_META_DATA);
+            return context.getPackageManager().getApplicationLabel(info).toString();
+        } catch (PackageManager.NameNotFoundException e) {
+            return context.getPackageName();
         }
     }
 

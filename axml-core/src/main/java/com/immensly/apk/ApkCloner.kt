@@ -3,6 +3,7 @@ package com.immensly.apk
 import com.immensly.axml.ManifestPatcher
 import com.immensly.dex.FakeLocationRedirector
 import com.immensly.dex.IdentitySpoofRedirector
+import com.immensly.dex.NotificationChannelRedirector
 import com.immensly.signing.ApkSigningHelper
 import com.immensly.signing.KeystoreManager
 import java.io.File
@@ -50,7 +51,8 @@ object ApkCloner {
         val resourcesArsc: ByteArray?
         val existingDexNames: MutableSet<String> = mutableSetOf()
         val existingDexBytes: MutableMap<String, ByteArray> = mutableMapOf()
-        val requiresDexRewrite = request.hooks?.spoofIdentifiers == true || request.hooks?.fakeLocation == true
+        val requiresDexRewrite = request.hooks?.spoofIdentifiers == true || request.hooks?.fakeLocation == true ||
+            request.hooks?.notifChannelIsolation == true
         ZipFile(sourceApk).use { zip ->
             val manifestEntry = zip.getEntry(MANIFEST_ENTRY) ?: error("source APK has no AndroidManifest.xml")
             originalManifestBytes = zip.getInputStream(manifestEntry).use { it.readBytes() }
@@ -90,6 +92,7 @@ object ApkCloner {
                 var patched = bytes
                 if (request.hooks?.spoofIdentifiers == true) patched = IdentitySpoofRedirector.redirect(patched)
                 if (request.hooks?.fakeLocation == true) patched = FakeLocationRedirector.redirect(patched)
+                if (request.hooks?.notifChannelIsolation == true) patched = NotificationChannelRedirector.redirect(patched)
                 replacements[name] = patched
             }
         }

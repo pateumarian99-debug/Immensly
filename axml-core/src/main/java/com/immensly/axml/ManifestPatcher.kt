@@ -56,6 +56,10 @@ object ManifestPatcher {
         /** Explicit fake coordinates; null means "derive a stable one from the clone's package name". */
         val fakeLatitude: Double? = null,
         val fakeLongitude: Double? = null,
+        /** Prefixes every notification channel this clone creates with its own app label,
+         *  so system notification settings are easy to tell apart across clones; see
+         *  [com.immensly.dex.NotificationChannelRedirector]. */
+        val notifChannelIsolation: Boolean = false,
     )
 
     enum class ProxyKind { HTTP, SOCKS }
@@ -77,6 +81,7 @@ object ManifestPatcher {
     private const val META_FAKE_LOCATION = "immensly.fakeLocation"
     private const val META_FAKE_LATITUDE = "immensly.fakeLatitude"
     private const val META_FAKE_LONGITUDE = "immensly.fakeLongitude"
+    private const val META_NOTIF_CHANNEL_ISOLATION = "immensly.notifChannelIsolation"
 
     fun patch(manifestBytes: ByteArray, options: Options): ByteArray {
         require(manifestBytes.size >= 8) { "manifest too small" }
@@ -186,6 +191,7 @@ object ManifestPatcher {
                 if (hooks.fakeLatitude != null) add(META_FAKE_LATITUDE to hooks.fakeLatitude.toString())
                 if (hooks.fakeLongitude != null) add(META_FAKE_LONGITUDE to hooks.fakeLongitude.toString())
             }
+            if (hooks.notifChannelIsolation) add(META_NOTIF_CHANNEL_ISOLATION to "true")
         }
         for ((name, value) in metaAttrs) {
             val metaData = AxmlElementBuilder.buildElement(

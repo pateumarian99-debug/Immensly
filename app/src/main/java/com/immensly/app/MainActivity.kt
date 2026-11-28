@@ -274,6 +274,7 @@ private fun CloneOptionsScreen(
     var fakeLocation by remember { mutableStateOf(savedHooks?.fakeLocation ?: false) }
     var fakeLatitude by remember { mutableStateOf(savedHooks?.fakeLatitude?.toString() ?: "") }
     var fakeLongitude by remember { mutableStateOf(savedHooks?.fakeLongitude?.toString() ?: "") }
+    var notifChannelIsolation by remember { mutableStateOf(savedHooks?.notifChannelIsolation ?: false) }
     val context = LocalContext.current
 
     val pickIconLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -393,6 +394,12 @@ private fun CloneOptionsScreen(
             "Covers android.location.LocationManager only - not Google Play services' FusedLocationProviderClient.",
             style = MaterialTheme.typography.bodySmall,
         )
+        ToggleRow(label = "Isolate notification channels", checked = notifChannelIsolation, onCheckedChange = { notifChannelIsolation = it })
+        Text(
+            "Prefixes notification channels/groups this app creates with its own clone label, so they're easy " +
+                "to tell apart in system notification settings when you have several clones installed.",
+            style = MaterialTheme.typography.bodySmall,
+        )
 
         fun buildHooks() = HookUiOptions(
             localeTag = localeTag.ifBlank { null },
@@ -408,6 +415,7 @@ private fun CloneOptionsScreen(
             fakeLocation = fakeLocation,
             fakeLatitude = fakeLatitude.toDoubleOrNull(),
             fakeLongitude = fakeLongitude.toDoubleOrNull(),
+            notifChannelIsolation = notifChannelIsolation,
         )
 
         TextField(

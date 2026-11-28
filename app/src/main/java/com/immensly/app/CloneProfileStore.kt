@@ -56,6 +56,7 @@ object CloneProfileStore {
                     put("fakeLocation", hooks.fakeLocation)
                     put("fakeLatitude", hooks.fakeLatitude ?: JSONObject.NULL)
                     put("fakeLongitude", hooks.fakeLongitude ?: JSONObject.NULL)
+                    put("notifChannelIsolation", hooks.notifChannelIsolation)
                 },
             )
         }
@@ -136,6 +137,7 @@ object CloneProfileStore {
             fakeLocation = hooksJson.getBoolean("fakeLocation"),
             fakeLatitude = hooksJson.doubleOrNull("fakeLatitude"),
             fakeLongitude = hooksJson.doubleOrNull("fakeLongitude"),
+            notifChannelIsolation = hooksJson.has("notifChannelIsolation") && hooksJson.getBoolean("notifChannelIsolation"),
         )
         val profile = CloneProfile(
             sourcePackageName = json.getString("sourcePackageName"),
