@@ -57,11 +57,54 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
     private val _importedApp = MutableStateFlow<InstalledApp?>(null)
     val importedApp: StateFlow<InstalledApp?> = _importedApp.asStateFlow()
 
+    private val _profiles = MutableStateFlow<Map<String, CloneProfile>>(emptyMap())
+    /** Saved clone profiles keyed by source package name, for apps that have one. */
+    val profiles: StateFlow<Map<String, CloneProfile>> = _profiles.asStateFlow()
+
     fun loadInstalledApps() {
         viewModelScope.launch(Dispatchers.IO) {
             _installedApps.value = InstalledAppsRepository.listLaunchableApps(getApplication<Application>().packageManager)
         }
     }
+
+    fun loadProfiles() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _profiles.value = CloneProfileStore.loadAll(getApplication()).associateBy { it.sourcePackageName }
+        }
+    }
+
+    /** Saves the given clone configuration so it can be re-applied later, e.g. after an app update. */
+    fun saveProfile(
+        sourcePackageName: String,
+        label: String,
+        permissionsToRemove: Set<String>,
+        componentsToRemove: Set<String>,
+        hooks: HookUiOptions,
+        iconBytes: ByteArray?,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val profile = CloneProfile(
+                sourcePackageName = sourcePackageName,
+                label = label,
+                permissionsToRemove = permissionsToRemove,
+                componentsToRemove = componentsToRemove,
+                hooks = hooks,
+                hasIcon = iconBytes != null,
+            )
+            CloneProfileStore.save(getApplication(), profile, iconBytes)
+            _profiles.value = _profiles.value + (sourcePackageName to profile)
+        }
+    }
+
+    fun deleteProfile(sourcePackageName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            CloneProfileStore.delete(getApplication(), sourcePackageName)
+            _profiles.value = _profiles.value - sourcePackageName
+        }
+    }
+
+    fun loadProfileIcon(sourcePackageName: String): ByteArray? =
+        CloneProfileStore.loadIcon(getApplication(), sourcePackageName)
 
     /**
      * Imports a single `.apk`, or a split bundle (`.apks`/`.xapk`/any zip of `.apk`

@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         viewModel.loadInstalledApps()
+        viewModel.loadProfiles()
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -68,7 +69,9 @@ fun ImmenslyApp(viewModel: CloneViewModel) {
     val apps by viewModel.installedApps.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val importedApp by viewModel.importedApp.collectAsStateWithLifecycle()
+    val profiles by viewModel.profiles.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<InstalledApp?>(null) }
+    var profileToApply by remember { mutableStateOf<CloneProfile?>(null) }
     val context = LocalContext.current
 
     LaunchedEffect(importedApp) {
@@ -88,14 +91,21 @@ fun ImmenslyApp(viewModel: CloneViewModel) {
             when {
                 current == null -> AppListScreen(
                     apps = apps,
-                    onSelect = { selected = it },
+                    profiles = profiles,
+                    onSelect = { selected = it; profileToApply = null },
+                    onReapply = { selected = it; profileToApply = profiles[it.packageName] },
                     onImportFile = { importLauncher.launch(arrayOf("*/*")) },
                 )
                 else -> CloneOptionsScreen(
                     app = current,
                     uiState = uiState,
-                    onBack = { selected = null; viewModel.resetState(); viewModel.clearImportedApp() },
+                    initialProfile = profileToApply,
+                    initialIconBytes = profileToApply?.let { viewModel.loadProfileIcon(current.packageName) },
+                    onBack = { selected = null; profileToApply = null; viewModel.resetState(); viewModel.clearImportedApp() },
                     onClone = { label, perms, icon, hooks -> viewModel.cloneApp(current, label, perms, icon, hooks = hooks) },
+                    onSaveProfile = { label, perms, icon, hooks ->
+                        viewModel.saveProfile(current.packageName, label, perms, emptySet(), hooks, icon)
+                    },
                 )
             }
         }
@@ -124,7 +134,13 @@ private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean
 }
 
 @Composable
-private fun AppListScreen(apps: List<InstalledApp>, onSelect: (InstalledApp) -> Unit, onImportFile: () -> Unit) {
+private fun AppListScreen(
+    apps: List<InstalledApp>,
+    profiles: Map<String, CloneProfile>,
+    onSelect: (InstalledApp) -> Unit,
+    onReapply: (InstalledApp) -> Unit,
+    onImportFile: () -> Unit,
+) {
     Column(modifier = Modifier.fillMaxSize()) {
         TextButton(onClick = onImportFile) { Text("Import .apk / .apks / .xapk file") }
         LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -134,7 +150,12 @@ private fun AppListScreen(apps: List<InstalledApp>, onSelect: (InstalledApp) -> 
                     supportingContent = { Text(app.packageName) },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                TextButton(onClick = { onSelect(app) }) { Text("Clone") }
+                Row {
+                    TextButton(onClick = { onSelect(app) }) { Text("Clone") }
+                    if (profiles.containsKey(app.packageName)) {
+                        TextButton(onClick = { onReapply(app) }) { Text("Reapply saved profile") }
+                    }
+                }
             }
         }
     }
@@ -144,24 +165,28 @@ private fun AppListScreen(apps: List<InstalledApp>, onSelect: (InstalledApp) -> 
 private fun CloneOptionsScreen(
     app: InstalledApp,
     uiState: CloneUiState,
+    initialProfile: CloneProfile?,
+    initialIconBytes: ByteArray?,
     onBack: () -> Unit,
     onClone: (newLabel: String, permissionsToRemove: Set<String>, newIconBytes: ByteArray?, hooks: HookUiOptions) -> Unit,
+    onSaveProfile: (newLabel: String, permissionsToRemove: Set<String>, newIconBytes: ByteArray?, hooks: HookUiOptions) -> Unit,
 ) {
-    var label by remember { mutableStateOf(app.label + " Clone") }
-    var iconBytes by remember { mutableStateOf<ByteArray?>(null) }
-    var appLock by remember { mutableStateOf(false) }
-    var incognitoWipe by remember { mutableStateOf(false) }
-    var blockScreenshots by remember { mutableStateOf(false) }
-    var forceDarkMode by remember { mutableStateOf(false) }
-    var localeTag by remember { mutableStateOf("") }
-    var timeZoneId by remember { mutableStateOf("") }
-    var proxyHost by remember { mutableStateOf("") }
-    var proxyPort by remember { mutableStateOf("") }
-    var proxyIsSocks by remember { mutableStateOf(false) }
-    var spoofIdentifiers by remember { mutableStateOf(false) }
-    var fakeLocation by remember { mutableStateOf(false) }
-    var fakeLatitude by remember { mutableStateOf("") }
-    var fakeLongitude by remember { mutableStateOf("") }
+    val savedHooks = initialProfile?.hooks
+    var label by remember { mutableStateOf(initialProfile?.label ?: (app.label + " Clone")) }
+    var iconBytes by remember { mutableStateOf(initialIconBytes) }
+    var appLock by remember { mutableStateOf(savedHooks?.appLock ?: false) }
+    var incognitoWipe by remember { mutableStateOf(savedHooks?.incognitoWipe ?: false) }
+    var blockScreenshots by remember { mutableStateOf(savedHooks?.blockScreenshots ?: false) }
+    var forceDarkMode by remember { mutableStateOf(savedHooks?.forceDarkMode ?: false) }
+    var localeTag by remember { mutableStateOf(savedHooks?.localeTag ?: "") }
+    var timeZoneId by remember { mutableStateOf(savedHooks?.timeZoneId ?: "") }
+    var proxyHost by remember { mutableStateOf(savedHooks?.proxyHost ?: "") }
+    var proxyPort by remember { mutableStateOf(savedHooks?.proxyPort?.toString() ?: "") }
+    var proxyIsSocks by remember { mutableStateOf(savedHooks?.proxyIsSocks ?: false) }
+    var spoofIdentifiers by remember { mutableStateOf(savedHooks?.spoofIdentifiers ?: false) }
+    var fakeLocation by remember { mutableStateOf(savedHooks?.fakeLocation ?: false) }
+    var fakeLatitude by remember { mutableStateOf(savedHooks?.fakeLatitude?.toString() ?: "") }
+    var fakeLongitude by remember { mutableStateOf(savedHooks?.fakeLongitude?.toString() ?: "") }
     val context = LocalContext.current
 
     val pickIconLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -240,26 +265,33 @@ private fun CloneOptionsScreen(
             style = MaterialTheme.typography.bodySmall,
         )
 
+        fun buildHooks() = HookUiOptions(
+            localeTag = localeTag.ifBlank { null },
+            timeZoneId = timeZoneId.ifBlank { null },
+            blockScreenshots = blockScreenshots,
+            forceDarkMode = forceDarkMode,
+            incognitoWipe = incognitoWipe,
+            appLock = appLock,
+            proxyHost = proxyHost.ifBlank { null },
+            proxyPort = proxyPort.toIntOrNull(),
+            proxyIsSocks = proxyIsSocks,
+            spoofIdentifiers = spoofIdentifiers,
+            fakeLocation = fakeLocation,
+            fakeLatitude = fakeLatitude.toDoubleOrNull(),
+            fakeLongitude = fakeLongitude.toDoubleOrNull(),
+        )
+
+        TextButton(onClick = { onSaveProfile(label, emptySet(), iconBytes, buildHooks()) }) {
+            Text("Save these settings as a profile for ${app.label}")
+        }
+        Text(
+            "A saved profile lets you reapply the same settings later, e.g. after ${app.label} updates to a newer version.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+
         when (uiState) {
             is CloneUiState.Idle -> {
-                Button(onClick = {
-                    val hooks = HookUiOptions(
-                        localeTag = localeTag.ifBlank { null },
-                        timeZoneId = timeZoneId.ifBlank { null },
-                        blockScreenshots = blockScreenshots,
-                        forceDarkMode = forceDarkMode,
-                        incognitoWipe = incognitoWipe,
-                        appLock = appLock,
-                        proxyHost = proxyHost.ifBlank { null },
-                        proxyPort = proxyPort.toIntOrNull(),
-                        proxyIsSocks = proxyIsSocks,
-                        spoofIdentifiers = spoofIdentifiers,
-                        fakeLocation = fakeLocation,
-                        fakeLatitude = fakeLatitude.toDoubleOrNull(),
-                        fakeLongitude = fakeLongitude.toDoubleOrNull(),
-                    )
-                    onClone(label, emptySet(), iconBytes, hooks)
-                }) { Text("Create clone") }
+                Button(onClick = { onClone(label, emptySet(), iconBytes, buildHooks()) }) { Text("Create clone") }
             }
             is CloneUiState.Loading -> {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
