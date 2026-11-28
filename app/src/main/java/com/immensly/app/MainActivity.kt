@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
         viewModel.loadInstalledApps()
         viewModel.loadProfiles()
         setContent {
-            MaterialTheme {
+            ImmenslyTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     ImmenslyApp(viewModel)
                 }
