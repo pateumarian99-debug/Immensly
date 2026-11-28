@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -38,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -72,6 +74,46 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun QuickSwitchBarToggle() {
+    val context = LocalContext.current
+    var running by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(ctx: android.content.Context?, intent: Intent?) {
+                running = false
+            }
+        }
+        val filter = android.content.IntentFilter(QuickSwitchService.ACTION_STOPPED_BROADCAST)
+        androidx.core.content.ContextCompat.registerReceiver(
+            context, receiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        onDispose { context.unregisterReceiver(receiver) }
+    }
+
+    val overlayPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (Settings.canDrawOverlays(context)) {
+            context.startForegroundService(Intent(context, QuickSwitchService::class.java))
+            running = true
+        }
+    }
+
+    TextButton(onClick = {
+        if (running) {
+            context.stopService(Intent(context, QuickSwitchService::class.java))
+            running = false
+        } else if (Settings.canDrawOverlays(context)) {
+            context.startForegroundService(Intent(context, QuickSwitchService::class.java))
+            running = true
+        } else {
+            overlayPermissionLauncher.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+        }
+    }) {
+        Text(if (running) "Stop quick switch" else "Quick switch bar")
+    }
+}
+
+@Composable
 fun ImmenslyApp(viewModel: CloneViewModel) {
     val apps by viewModel.installedApps.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -102,7 +144,7 @@ fun ImmenslyApp(viewModel: CloneViewModel) {
         if (uri != null) viewModel.importProfileFile(uri)
     }
 
-    Scaffold(topBar = { TopAppBar(title = { Text("Immensly") }) }) { padding ->
+    Scaffold(topBar = { TopAppBar(title = { Text("Immensly") }, actions = { QuickSwitchBarToggle() }) }) { padding ->
         Column(modifier = Modifier.padding(padding)) {
             val current = selected
             when {
