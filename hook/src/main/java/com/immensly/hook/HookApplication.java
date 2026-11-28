@@ -12,6 +12,13 @@ import android.util.Log;
 import android.view.WindowManager;
 
 import java.lang.reflect.Method;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
+import java.net.URI;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
 
@@ -34,6 +41,9 @@ public class HookApplication extends Application {
     private static final String META_BLOCK_SCREENSHOTS = "immensly.blockScreenshots";
     private static final String META_FORCE_DARK_MODE = "immensly.forceDarkMode";
     private static final String META_INCOGNITO_WIPE = "immensly.incognitoWipe";
+    private static final String META_PROXY_HOST = "immensly.proxyHost";
+    private static final String META_PROXY_PORT = "immensly.proxyPort";
+    private static final String META_PROXY_TYPE = "immensly.proxyType";
 
     private Bundle metaData;
     private Application delegate;
@@ -65,6 +75,8 @@ public class HookApplication extends Application {
         if (timeZoneId != null) {
             TimeZone.setDefault(TimeZone.getTimeZone(timeZoneId));
         }
+
+        installProxyIfConfigured();
 
         super.attachBaseContext(wrapped);
 
@@ -100,6 +112,54 @@ public class HookApplication extends Application {
             // since Application.attach() only forwards to it.
             delegate.onCreate();
         }
+    }
+
+    /**
+     * Routes this clone's traffic through a user-supplied proxy. This sets the standard
+     * JVM proxy system properties (honored by HttpURLConnection and, by default, OkHttp)
+     * and installs a process-wide ProxySelector so every URI resolves to it.
+     *
+     * Scope: covers any code path going through java.net/HttpURLConnection or an
+     * OkHttp/Retrofit stack left on its default (system) proxy selection - the vast
+     * majority of ordinary app traffic. It does NOT intercept raw sockets, native
+     * (NDK) networking, or HTTP clients that explicitly ignore the system proxy
+     * (e.g. Cronet/QUIC stacks some apps bundle) - doing that would require a
+     * VpnService-level packet capture, which is a materially different and far more
+     * invasive feature than everything else this hook does, so it is intentionally
+     * not included.
+     */
+    private void installProxyIfConfigured() {
+        String host = metaData.getString(META_PROXY_HOST);
+        int port = metaData.getInt(META_PROXY_PORT, -1);
+        if (host == null || port <= 0) {
+            return;
+        }
+        String type = metaData.getString(META_PROXY_TYPE, "HTTP");
+        final Proxy.Type proxyType = "SOCKS".equals(type) ? Proxy.Type.SOCKS : Proxy.Type.HTTP;
+        final SocketAddress address = InetSocketAddress.createUnresolved(host, port);
+
+        if (proxyType == Proxy.Type.HTTP) {
+            System.setProperty("http.proxyHost", host);
+            System.setProperty("http.proxyPort", String.valueOf(port));
+            System.setProperty("https.proxyHost", host);
+            System.setProperty("https.proxyPort", String.valueOf(port));
+        } else {
+            System.setProperty("socksProxyHost", host);
+            System.setProperty("socksProxyPort", String.valueOf(port));
+        }
+
+        final List<Proxy> proxies = Collections.singletonList(new Proxy(proxyType, address));
+        ProxySelector.setDefault(new ProxySelector() {
+            @Override
+            public List<Proxy> select(URI uri) {
+                return proxies;
+            }
+
+            @Override
+            public void connectFailed(URI uri, SocketAddress sa, java.io.IOException ioe) {
+                // Nothing to fail over to - this is the clone's only configured proxy.
+            }
+        });
     }
 
     private Bundle readMetaData(Context context) {

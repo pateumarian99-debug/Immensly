@@ -30,9 +30,13 @@ data class HookUiOptions(
     val forceDarkMode: Boolean = false,
     val incognitoWipe: Boolean = false,
     val appLock: Boolean = false,
+    val proxyHost: String? = null,
+    val proxyPort: Int? = null,
+    val proxyIsSocks: Boolean = false,
 ) {
     val isAnyEnabled: Boolean
-        get() = localeTag != null || timeZoneId != null || blockScreenshots || forceDarkMode || incognitoWipe || appLock
+        get() = localeTag != null || timeZoneId != null || blockScreenshots || forceDarkMode ||
+            incognitoWipe || appLock || (proxyHost != null && proxyPort != null)
 }
 
 class CloneViewModel(app: Application) : AndroidViewModel(app) {
@@ -85,6 +89,9 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
                                     forceDarkMode = hooks.forceDarkMode,
                                     incognitoWipe = hooks.incognitoWipe,
                                     appLock = hooks.appLock,
+                                    proxyHost = hooks.proxyHost,
+                                    proxyPort = hooks.proxyPort,
+                                    proxyType = if (hooks.proxyIsSocks) ManifestPatcher.ProxyKind.SOCKS else ManifestPatcher.ProxyKind.HTTP,
                                 )
                             } else {
                                 null

@@ -124,6 +124,9 @@ private fun CloneOptionsScreen(
     var forceDarkMode by remember { mutableStateOf(false) }
     var localeTag by remember { mutableStateOf("") }
     var timeZoneId by remember { mutableStateOf("") }
+    var proxyHost by remember { mutableStateOf("") }
+    var proxyPort by remember { mutableStateOf("") }
+    var proxyIsSocks by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
     val pickIconLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -165,6 +168,21 @@ private fun CloneOptionsScreen(
             onValueChange = { timeZoneId = it },
             label = { Text("Override timezone (e.g. Asia/Tokyo, optional)") },
         )
+        TextField(
+            value = proxyHost,
+            onValueChange = { proxyHost = it },
+            label = { Text("Proxy host (optional)") },
+        )
+        TextField(
+            value = proxyPort,
+            onValueChange = { proxyPort = it.filter { c -> c.isDigit() } },
+            label = { Text("Proxy port (optional)") },
+        )
+        ToggleRow(label = "Proxy is SOCKS (unchecked = HTTP)", checked = proxyIsSocks, onCheckedChange = { proxyIsSocks = it })
+        Text(
+            "Proxy routes this clone's HttpURLConnection/OkHttp-default traffic only - not raw sockets or native networking.",
+            style = MaterialTheme.typography.bodySmall,
+        )
 
         when (uiState) {
             is CloneUiState.Idle -> {
@@ -176,6 +194,9 @@ private fun CloneOptionsScreen(
                         forceDarkMode = forceDarkMode,
                         incognitoWipe = incognitoWipe,
                         appLock = appLock,
+                        proxyHost = proxyHost.ifBlank { null },
+                        proxyPort = proxyPort.toIntOrNull(),
+                        proxyIsSocks = proxyIsSocks,
                     )
                     onClone(label, emptySet(), iconBytes, hooks)
                 }) { Text("Create clone") }

@@ -44,7 +44,13 @@ object ManifestPatcher {
         val forceDarkMode: Boolean = false,
         val incognitoWipe: Boolean = false,
         val appLock: Boolean = false,
+        /** Routes the clone's java.net traffic (HttpURLConnection/OkHttp-default) through a user-supplied proxy. */
+        val proxyHost: String? = null,
+        val proxyPort: Int? = null,
+        val proxyType: ProxyKind = ProxyKind.HTTP,
     )
+
+    enum class ProxyKind { HTTP, SOCKS }
 
     private const val HOOK_APPLICATION_CLASS = "com.immensly.hook.HookApplication"
     private const val HOOK_LOCK_ACTIVITY_CLASS = "com.immensly.hook.LockActivity"
@@ -56,6 +62,9 @@ object ManifestPatcher {
     private const val META_BLOCK_SCREENSHOTS = "immensly.blockScreenshots"
     private const val META_FORCE_DARK_MODE = "immensly.forceDarkMode"
     private const val META_INCOGNITO_WIPE = "immensly.incognitoWipe"
+    private const val META_PROXY_HOST = "immensly.proxyHost"
+    private const val META_PROXY_PORT = "immensly.proxyPort"
+    private const val META_PROXY_TYPE = "immensly.proxyType"
 
     fun patch(manifestBytes: ByteArray, options: Options): ByteArray {
         require(manifestBytes.size >= 8) { "manifest too small" }
@@ -154,6 +163,11 @@ object ManifestPatcher {
             if (hooks.blockScreenshots) add(META_BLOCK_SCREENSHOTS to "true")
             if (hooks.forceDarkMode) add(META_FORCE_DARK_MODE to "true")
             if (hooks.incognitoWipe) add(META_INCOGNITO_WIPE to "true")
+            if (hooks.proxyHost != null && hooks.proxyPort != null) {
+                add(META_PROXY_HOST to hooks.proxyHost)
+                add(META_PROXY_PORT to hooks.proxyPort.toString())
+                add(META_PROXY_TYPE to hooks.proxyType.name)
+            }
         }
         for ((name, value) in metaAttrs) {
             val metaData = AxmlElementBuilder.buildElement(
