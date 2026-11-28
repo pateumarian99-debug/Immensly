@@ -51,6 +51,11 @@ object ManifestPatcher {
         /** Redirects device-identifier getters (IMEI/Android ID/MAC/serial/etc.) in the
          *  app's own dex to per-clone fake values; see [com.immensly.dex.IdentitySpoofRedirector]. */
         val spoofIdentifiers: Boolean = false,
+        /** Redirects LocationManager's acquisition calls to a fixed fake fix; see [com.immensly.dex.FakeLocationRedirector]. */
+        val fakeLocation: Boolean = false,
+        /** Explicit fake coordinates; null means "derive a stable one from the clone's package name". */
+        val fakeLatitude: Double? = null,
+        val fakeLongitude: Double? = null,
     )
 
     enum class ProxyKind { HTTP, SOCKS }
@@ -69,6 +74,9 @@ object ManifestPatcher {
     private const val META_PROXY_PORT = "immensly.proxyPort"
     private const val META_PROXY_TYPE = "immensly.proxyType"
     private const val META_SPOOF_IDENTIFIERS = "immensly.spoofIdentifiers"
+    private const val META_FAKE_LOCATION = "immensly.fakeLocation"
+    private const val META_FAKE_LATITUDE = "immensly.fakeLatitude"
+    private const val META_FAKE_LONGITUDE = "immensly.fakeLongitude"
 
     fun patch(manifestBytes: ByteArray, options: Options): ByteArray {
         require(manifestBytes.size >= 8) { "manifest too small" }
@@ -173,6 +181,11 @@ object ManifestPatcher {
                 add(META_PROXY_TYPE to hooks.proxyType.name)
             }
             if (hooks.spoofIdentifiers) add(META_SPOOF_IDENTIFIERS to "true")
+            if (hooks.fakeLocation) {
+                add(META_FAKE_LOCATION to "true")
+                if (hooks.fakeLatitude != null) add(META_FAKE_LATITUDE to hooks.fakeLatitude.toString())
+                if (hooks.fakeLongitude != null) add(META_FAKE_LONGITUDE to hooks.fakeLongitude.toString())
+            }
         }
         for ((name, value) in metaAttrs) {
             val metaData = AxmlElementBuilder.buildElement(
@@ -207,11 +220,14 @@ object ManifestPatcher {
 
     // ---- pass 1: read the original package name before any mutation ----
 
-    /** Test-only convenience: reads just the `<manifest package>` attribute from any manifest bytes. */
-    internal fun readOriginalPackageNameForTest(data: ByteArray): String? {
+    /** Reads just the `<manifest package>` attribute from any (unpatched) binary manifest's bytes. */
+    fun readPackageName(data: ByteArray): String? {
         val poolOffset = findChunk(data, ResChunkTypes.RES_STRING_POOL_TYPE)!!.offset
         return readOriginalPackageName(data, StringPool.parse(data, poolOffset))
     }
+
+    /** Test-only convenience: reads just the `<manifest package>` attribute from any manifest bytes. */
+    internal fun readOriginalPackageNameForTest(data: ByteArray): String? = readPackageName(data)
 
     private fun readOriginalPackageName(data: ByteArray, pool: StringPool): String? {
         var result: String? = null

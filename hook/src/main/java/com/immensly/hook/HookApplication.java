@@ -45,6 +45,9 @@ public class HookApplication extends Application {
     private static final String META_PROXY_PORT = "immensly.proxyPort";
     private static final String META_PROXY_TYPE = "immensly.proxyType";
     private static final String META_SPOOF_IDENTIFIERS = "immensly.spoofIdentifiers";
+    private static final String META_FAKE_LOCATION = "immensly.fakeLocation";
+    private static final String META_FAKE_LATITUDE = "immensly.fakeLatitude";
+    private static final String META_FAKE_LONGITUDE = "immensly.fakeLongitude";
 
     private Bundle metaData;
     private Application delegate;
@@ -81,6 +84,12 @@ public class HookApplication extends Application {
 
         if (metaData.getBoolean(META_SPOOF_IDENTIFIERS, false)) {
             IdentitySpoof.init(base);
+        }
+
+        if (metaData.getBoolean(META_FAKE_LOCATION, false)) {
+            Double lat = metaData.containsKey(META_FAKE_LATITUDE) ? parseDoubleOrNull(metaData.getString(META_FAKE_LATITUDE)) : null;
+            Double lon = metaData.containsKey(META_FAKE_LONGITUDE) ? parseDoubleOrNull(metaData.getString(META_FAKE_LONGITUDE)) : null;
+            FakeLocation.init(base.getPackageName(), lat, lon);
         }
 
         super.attachBaseContext(wrapped);
@@ -174,6 +183,14 @@ public class HookApplication extends Application {
             return info.metaData != null ? info.metaData : new Bundle();
         } catch (PackageManager.NameNotFoundException e) {
             return new Bundle();
+        }
+    }
+
+    private static Double parseDoubleOrNull(String value) {
+        try {
+            return value != null ? Double.valueOf(value) : null;
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 

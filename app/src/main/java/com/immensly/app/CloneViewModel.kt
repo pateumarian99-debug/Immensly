@@ -1,10 +1,12 @@
 package com.immensly.app
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.immensly.apk.ApkCloner
 import com.immensly.apk.CloneRequest
+import com.immensly.apk.SplitPackageImporter
 import com.immensly.axml.ManifestPatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.zip.ZipFile
 
 sealed interface CloneUiState {
     data object Idle : CloneUiState
@@ -34,10 +37,13 @@ data class HookUiOptions(
     val proxyPort: Int? = null,
     val proxyIsSocks: Boolean = false,
     val spoofIdentifiers: Boolean = false,
+    val fakeLocation: Boolean = false,
+    val fakeLatitude: Double? = null,
+    val fakeLongitude: Double? = null,
 ) {
     val isAnyEnabled: Boolean
         get() = localeTag != null || timeZoneId != null || blockScreenshots || forceDarkMode ||
-            incognitoWipe || appLock || (proxyHost != null && proxyPort != null) || spoofIdentifiers
+            incognitoWipe || appLock || (proxyHost != null && proxyPort != null) || spoofIdentifiers || fakeLocation
 }
 
 class CloneViewModel(app: Application) : AndroidViewModel(app) {
@@ -48,10 +54,64 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
     private val _uiState = MutableStateFlow<CloneUiState>(CloneUiState.Idle)
     val uiState: StateFlow<CloneUiState> = _uiState.asStateFlow()
 
+    private val _importedApp = MutableStateFlow<InstalledApp?>(null)
+    val importedApp: StateFlow<InstalledApp?> = _importedApp.asStateFlow()
+
     fun loadInstalledApps() {
         viewModelScope.launch(Dispatchers.IO) {
             _installedApps.value = InstalledAppsRepository.listLaunchableApps(getApplication<Application>().packageManager)
         }
+    }
+
+    /**
+     * Imports a single `.apk`, or a split bundle (`.apks`/`.xapk`/any zip of `.apk`
+     * entries) picked by the user, so it can be cloned the same way as an installed app.
+     * On success, sets [importedApp]; on failure, surfaces the error via [uiState].
+     */
+    fun importApkFile(uri: Uri, displayName: String) {
+        viewModelScope.launch {
+            try {
+                val app = withContext(Dispatchers.IO) {
+                    val context = getApplication<Application>()
+                    val importsDir = File(context.cacheDir, "imports").apply { mkdirs() }
+                    val incoming = File(importsDir, "incoming-${System.currentTimeMillis()}-${displayName.substringAfterLast('/')}")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        incoming.outputStream().use { input.copyTo(it) }
+                    } ?: error("couldn't read the picked file")
+
+                    val isBundle = listOf(".apks", ".xapk", ".zip").any { displayName.endsWith(it, ignoreCase = true) }
+                    if (isBundle) {
+                        val extractDir = File(importsDir, "bundle-${System.currentTimeMillis()}")
+                        val imported = SplitPackageImporter.importBundle(incoming, extractDir)
+                        buildImportedApp(imported.base, imported.splits, displayName)
+                    } else {
+                        buildImportedApp(incoming, emptyList(), displayName)
+                    }
+                }
+                _importedApp.value = app
+            } catch (t: Throwable) {
+                _uiState.value = CloneUiState.Error(t.message ?: t.toString())
+            }
+        }
+    }
+
+    private fun buildImportedApp(baseApk: File, splits: List<File>, displayName: String): InstalledApp {
+        val packageName = ZipFile(baseApk).use { zip ->
+            val entry = zip.getEntry("AndroidManifest.xml") ?: error("not a valid APK (no AndroidManifest.xml)")
+            val bytes = zip.getInputStream(entry).use { it.readBytes() }
+            ManifestPatcher.readPackageName(bytes) ?: error("couldn't read the package name from the manifest")
+        }
+        return InstalledApp(
+            packageName = packageName,
+            label = displayName.substringBeforeLast('.'),
+            icon = null,
+            sourceApkPath = baseApk.absolutePath,
+            splitApkPaths = splits.map { it.absolutePath },
+        )
+    }
+
+    fun clearImportedApp() {
+        _importedApp.value = null
     }
 
     fun cloneApp(
@@ -82,6 +142,7 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
                             componentsToRemove = componentsToRemove,
                             cloneId = cloneId,
                             newIconBytes = newIconBytes,
+                            additionalSplitApks = target.splitApkPaths.map { File(it) },
                             hooks = if (hooks.isAnyEnabled) {
                                 ManifestPatcher.HookOptions(
                                     localeTag = hooks.localeTag,
@@ -94,6 +155,9 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
                                     proxyPort = hooks.proxyPort,
                                     proxyType = if (hooks.proxyIsSocks) ManifestPatcher.ProxyKind.SOCKS else ManifestPatcher.ProxyKind.HTTP,
                                     spoofIdentifiers = hooks.spoofIdentifiers,
+                                    fakeLocation = hooks.fakeLocation,
+                                    fakeLatitude = hooks.fakeLatitude,
+                                    fakeLongitude = hooks.fakeLongitude,
                                 )
                             } else {
                                 null

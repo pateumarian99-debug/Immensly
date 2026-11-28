@@ -1,6 +1,7 @@
 package com.immensly.apk
 
 import com.immensly.axml.ManifestPatcher
+import com.immensly.dex.FakeLocationRedirector
 import com.immensly.dex.IdentitySpoofRedirector
 import com.immensly.signing.ApkSigningHelper
 import com.immensly.signing.KeystoreManager
@@ -20,6 +21,10 @@ data class CloneRequest(
     val newIconBytes: ByteArray? = null,
     /** Non-null to inject the prebuilt `com.immensly.hook` dex (app lock, locale spoof, etc). */
     val hooks: ManifestPatcher.HookOptions? = null,
+    /** Other split APKs (density/ABI/locale config splits, feature splits) belonging to
+     *  [sourceApk]'s install, merged in via [SplitApkMerger] before cloning. See its docs
+     *  for what merging a split does and does not cover. */
+    val additionalSplitApks: List<File> = emptyList(),
 )
 
 object ApkCloner {
@@ -32,18 +37,28 @@ object ApkCloner {
      * [keystoreFile] is the single signing identity reused for every clone this app builds.
      */
     fun clone(request: CloneRequest, outputApk: File, keystoreFile: File) {
+        val mergedSourceApk = SplitApkMerger.merge(request.sourceApk, request.additionalSplitApks)
+        try {
+            cloneFromSingleApk(request, mergedSourceApk, outputApk, keystoreFile)
+        } finally {
+            if (mergedSourceApk != request.sourceApk) mergedSourceApk.delete()
+        }
+    }
+
+    private fun cloneFromSingleApk(request: CloneRequest, sourceApk: File, outputApk: File, keystoreFile: File) {
         val originalManifestBytes: ByteArray
         val resourcesArsc: ByteArray?
         val existingDexNames: MutableSet<String> = mutableSetOf()
         val existingDexBytes: MutableMap<String, ByteArray> = mutableMapOf()
-        ZipFile(request.sourceApk).use { zip ->
+        val requiresDexRewrite = request.hooks?.spoofIdentifiers == true || request.hooks?.fakeLocation == true
+        ZipFile(sourceApk).use { zip ->
             val manifestEntry = zip.getEntry(MANIFEST_ENTRY) ?: error("source APK has no AndroidManifest.xml")
             originalManifestBytes = zip.getInputStream(manifestEntry).use { it.readBytes() }
             resourcesArsc = zip.getEntry(RESOURCES_ENTRY)?.let { zip.getInputStream(it).use { s -> s.readBytes() } }
             zip.entries().asSequence().forEach { entry ->
                 if (entry.name.matches(Regex("classes\\d*\\.dex"))) {
                     existingDexNames += entry.name
-                    if (request.hooks?.spoofIdentifiers == true) {
+                    if (requiresDexRewrite) {
                         existingDexBytes[entry.name] = zip.getInputStream(entry).use { it.readBytes() }
                     }
                 }
@@ -70,16 +85,19 @@ object ApkCloner {
         if (request.hooks != null) {
             replacements[nextFreeDexName(existingDexNames)] = loadHookDex()
         }
-        if (request.hooks?.spoofIdentifiers == true) {
+        if (requiresDexRewrite) {
             for ((name, bytes) in existingDexBytes) {
-                replacements[name] = IdentitySpoofRedirector.redirect(bytes)
+                var patched = bytes
+                if (request.hooks?.spoofIdentifiers == true) patched = IdentitySpoofRedirector.redirect(patched)
+                if (request.hooks?.fakeLocation == true) patched = FakeLocationRedirector.redirect(patched)
+                replacements[name] = patched
             }
         }
 
         val unsignedApk = File.createTempFile("immensly-unsigned", ".apk", outputApk.parentFile)
         try {
             ApkZipRewriter.rewrite(
-                sourceApk = request.sourceApk,
+                sourceApk = sourceApk,
                 outputApk = unsignedApk,
                 replacements = replacements,
             )

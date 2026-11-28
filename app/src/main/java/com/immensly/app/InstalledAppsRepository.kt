@@ -10,6 +10,8 @@ data class InstalledApp(
     val label: String,
     val icon: Drawable?,
     val sourceApkPath: String,
+    /** Other split APK paths belonging to this install (density/ABI/locale config splits, feature splits). */
+    val splitApkPaths: List<String> = emptyList(),
 )
 
 object InstalledAppsRepository {
@@ -29,6 +31,7 @@ object InstalledAppsRepository {
                     label = pm.getApplicationLabel(app).toString(),
                     icon = runCatching { pm.getApplicationIcon(app) }.getOrNull(),
                     sourceApkPath = app.sourceDir,
+                    splitApkPaths = app.splitSourceDirs?.toList() ?: emptyList(),
                 )
             }
             .sortedBy { it.label.lowercase() }

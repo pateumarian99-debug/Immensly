@@ -33,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.provider.OpenableColumns
 
 class MainActivity : ComponentActivity() {
     private val viewModel: CloneViewModel by viewModels()
@@ -65,23 +67,49 @@ class MainActivity : ComponentActivity() {
 fun ImmenslyApp(viewModel: CloneViewModel) {
     val apps by viewModel.installedApps.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val importedApp by viewModel.importedApp.collectAsStateWithLifecycle()
     var selected by remember { mutableStateOf<InstalledApp?>(null) }
+    val context = LocalContext.current
+
+    LaunchedEffect(importedApp) {
+        importedApp?.let { selected = it }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            val name = queryDisplayName(context, uri) ?: uri.lastPathSegment ?: "import.apk"
+            viewModel.importApkFile(uri, name)
+        }
+    }
 
     Scaffold(topBar = { TopAppBar(title = { Text("Immensly") }) }) { padding ->
         Column(modifier = Modifier.padding(padding)) {
             val current = selected
             when {
-                current == null -> AppListScreen(apps = apps, onSelect = { selected = it })
+                current == null -> AppListScreen(
+                    apps = apps,
+                    onSelect = { selected = it },
+                    onImportFile = { importLauncher.launch(arrayOf("*/*")) },
+                )
                 else -> CloneOptionsScreen(
                     app = current,
                     uiState = uiState,
-                    onBack = { selected = null; viewModel.resetState() },
+                    onBack = { selected = null; viewModel.resetState(); viewModel.clearImportedApp() },
                     onClone = { label, perms, icon, hooks -> viewModel.cloneApp(current, label, perms, icon, hooks = hooks) },
                 )
             }
         }
     }
 }
+
+private fun queryDisplayName(context: android.content.Context, uri: Uri): String? {
+    return runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+}
+
 
 @Composable
 private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
@@ -96,15 +124,18 @@ private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean
 }
 
 @Composable
-private fun AppListScreen(apps: List<InstalledApp>, onSelect: (InstalledApp) -> Unit) {
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        items(apps) { app ->
-            ListItem(
-                headlineContent = { Text(app.label) },
-                supportingContent = { Text(app.packageName) },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            TextButton(onClick = { onSelect(app) }) { Text("Clone") }
+private fun AppListScreen(apps: List<InstalledApp>, onSelect: (InstalledApp) -> Unit, onImportFile: () -> Unit) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        TextButton(onClick = onImportFile) { Text("Import .apk / .apks / .xapk file") }
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(apps) { app ->
+                ListItem(
+                    headlineContent = { Text(app.label) },
+                    supportingContent = { Text(app.packageName) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = { onSelect(app) }) { Text("Clone") }
+            }
         }
     }
 }
@@ -128,6 +159,9 @@ private fun CloneOptionsScreen(
     var proxyPort by remember { mutableStateOf("") }
     var proxyIsSocks by remember { mutableStateOf(false) }
     var spoofIdentifiers by remember { mutableStateOf(false) }
+    var fakeLocation by remember { mutableStateOf(false) }
+    var fakeLatitude by remember { mutableStateOf("") }
+    var fakeLongitude by remember { mutableStateOf("") }
     val context = LocalContext.current
 
     val pickIconLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -190,6 +224,21 @@ private fun CloneOptionsScreen(
                 "Doesn't cover Build.SERIAL field reads, reflection-based lookups, or Play Integrity/SafetyNet.",
             style = MaterialTheme.typography.bodySmall,
         )
+        ToggleRow(label = "Fake GPS location", checked = fakeLocation, onCheckedChange = { fakeLocation = it })
+        TextField(
+            value = fakeLatitude,
+            onValueChange = { fakeLatitude = it },
+            label = { Text("Fake latitude (optional, blank = auto)") },
+        )
+        TextField(
+            value = fakeLongitude,
+            onValueChange = { fakeLongitude = it },
+            label = { Text("Fake longitude (optional, blank = auto)") },
+        )
+        Text(
+            "Covers android.location.LocationManager only - not Google Play services' FusedLocationProviderClient.",
+            style = MaterialTheme.typography.bodySmall,
+        )
 
         when (uiState) {
             is CloneUiState.Idle -> {
@@ -205,6 +254,9 @@ private fun CloneOptionsScreen(
                         proxyPort = proxyPort.toIntOrNull(),
                         proxyIsSocks = proxyIsSocks,
                         spoofIdentifiers = spoofIdentifiers,
+                        fakeLocation = fakeLocation,
+                        fakeLatitude = fakeLatitude.toDoubleOrNull(),
+                        fakeLongitude = fakeLongitude.toDoubleOrNull(),
                     )
                     onClone(label, emptySet(), iconBytes, hooks)
                 }) { Text("Create clone") }
