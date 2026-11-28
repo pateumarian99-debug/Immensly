@@ -127,6 +127,7 @@ private fun CloneOptionsScreen(
     var proxyHost by remember { mutableStateOf("") }
     var proxyPort by remember { mutableStateOf("") }
     var proxyIsSocks by remember { mutableStateOf(false) }
+    var spoofIdentifiers by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
     val pickIconLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -183,6 +184,12 @@ private fun CloneOptionsScreen(
             "Proxy routes this clone's HttpURLConnection/OkHttp-default traffic only - not raw sockets or native networking.",
             style = MaterialTheme.typography.bodySmall,
         )
+        ToggleRow(label = "Spoof device identifiers (IMEI/Android ID/MAC/serial)", checked = spoofIdentifiers, onCheckedChange = { spoofIdentifiers = it })
+        Text(
+            "Redirects this app's own IMEI/Android ID/MAC/serial lookups to a fake, per-clone value. " +
+                "Doesn't cover Build.SERIAL field reads, reflection-based lookups, or Play Integrity/SafetyNet.",
+            style = MaterialTheme.typography.bodySmall,
+        )
 
         when (uiState) {
             is CloneUiState.Idle -> {
@@ -197,6 +204,7 @@ private fun CloneOptionsScreen(
                         proxyHost = proxyHost.ifBlank { null },
                         proxyPort = proxyPort.toIntOrNull(),
                         proxyIsSocks = proxyIsSocks,
+                        spoofIdentifiers = spoofIdentifiers,
                     )
                     onClone(label, emptySet(), iconBytes, hooks)
                 }) { Text("Create clone") }

@@ -33,10 +33,11 @@ data class HookUiOptions(
     val proxyHost: String? = null,
     val proxyPort: Int? = null,
     val proxyIsSocks: Boolean = false,
+    val spoofIdentifiers: Boolean = false,
 ) {
     val isAnyEnabled: Boolean
         get() = localeTag != null || timeZoneId != null || blockScreenshots || forceDarkMode ||
-            incognitoWipe || appLock || (proxyHost != null && proxyPort != null)
+            incognitoWipe || appLock || (proxyHost != null && proxyPort != null) || spoofIdentifiers
 }
 
 class CloneViewModel(app: Application) : AndroidViewModel(app) {
@@ -92,6 +93,7 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
                                     proxyHost = hooks.proxyHost,
                                     proxyPort = hooks.proxyPort,
                                     proxyType = if (hooks.proxyIsSocks) ManifestPatcher.ProxyKind.SOCKS else ManifestPatcher.ProxyKind.HTTP,
+                                    spoofIdentifiers = hooks.spoofIdentifiers,
                                 )
                             } else {
                                 null

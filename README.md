@@ -110,40 +110,44 @@ delegates to the original Application class by reflection when one exists):
   filter, and a new `LockActivity` (programmatic UI, no XML layouts) is installed as the
   new launcher; "decoy icon" reuses the existing custom-icon + custom-label features,
   since no new resource-table entries are needed
+- [x] Per-clone proxy routing (`HookOptions.proxyHost/proxyPort/proxyType`) — sets
+  `http(s).proxyHost/Port`/`socksProxyHost/Port` system properties and installs a
+  process-wide `ProxySelector` in `HookApplication.attachBaseContext()`. Covers
+  `java.net`/`HttpURLConnection`/default-OkHttp traffic only; raw sockets and native/NDK
+  networking aren't intercepted (that would require a `VpnService`-based packet-capture
+  stack — a materially different, far more invasive feature than everything else here).
 
-Explicitly out of scope — see "Why some App Cloner features are excluded" below:
-- [ ] True hardware identifier spoofing (Android ID / IMEI-class values)
-- [ ] Per-clone VPN/proxy traffic routing
+Implemented via dex *rewriting* (unlike every feature above, this one does modify the
+original app's own `classesN.dex` bytecode — see `axml-core/src/main/java/com/immensly/dex/IdentitySpoofRedirector.kt`):
+- [x] Device-identifier spoofing — redirects the app's own calls to
+  `TelephonyManager.getDeviceId/getImei/getMeid/getSubscriberId/getSimSerialNumber/getLine1Number`,
+  `WifiInfo.getMacAddress`, `Settings.Secure.getString(_, ANDROID_ID)`, and
+  `Build.getSerial()` to `com.immensly.hook.IdentitySpoof`, which returns a fake value
+  deterministically derived from the clone's own (already-unique) package name. Built on
+  [dexlib2](https://github.com/JesusFreke/smali) (Apache-2.0, the library behind
+  baksmali/smali/apktool) rather than a hand-written dex editor — dex string/type/proto/
+  method tables must stay strictly sorted and every reference into them re-indexed on
+  any change, unlike AXML's append-only string pool, so depending on a proven
+  implementation was far lower-risk than reinventing it. Only call-sites whose register
+  layout is unchanged by the substitution are rewritten (no instruction insertion/
+  removal, so branch offsets and try/catch ranges never need recomputing). Known limits:
+  - `Build.SERIAL` **field** reads (`sget-object`, as opposed to the `Build.getSerial()`
+    method) aren't rewritten — converting a field read into a method call needs code
+    growth (inserting a call + move-result), out of scope for this pass.
+  - Only literal method-reference call-sites are matched; reflection, method handles, or
+    computed/obfuscated dispatch aren't traced.
+  - Doesn't defeat SafetyNet/Play Integrity, which attest the device/app independently of
+    these Java API call-sites.
 
 Not yet implemented — tracked here rather than promised as done:
 - [ ] Adaptive icon support (`mipmap-anydpi-v26/ic_launcher.xml` foreground/background layers)
 - [ ] Location spoofing (mock location provider wiring per clone)
 - [ ] Zipalign-correct output (current rewriter preserves original compression but doesn't re-align; fine for most devices, may matter for apps targeting very new API levels with uncompressed native libs)
 
-## Why some App Cloner features are excluded
-
-Two commonly-advertised app-cloning features were deliberately left out, rather than
-shipped unreliable:
-
-- **Hardware identifier spoofing (Android ID, IMEI-class values).** Doing this
-  correctly requires intercepting every call site in the *original* app's own
-  `classes.dex` that reads `Settings.Secure.ANDROID_ID`, `TelephonyManager`, etc. — which
-  means ART-level method hooking (essentially building a miniature Xposed/Frida), not
-  manifest or dex-injection in the sense used elsewhere in this project. It's fragile
-  across Android/ART versions and OEM builds, and a half-working version is worse than
-  none (broken identity checks can look like fraud-detection evasion to the apps you
-  clone). Dex injection as implemented here only ever *adds* new, independent classes —
-  it never rewrites or hooks the original app's existing code, and hardware-ID spoofing
-  can't be done that way.
-- **Per-clone VPN/proxy routing.** Giving each clone its own outbound IP/proxy requires
-  implementing a real userspace TCP/IP stack on top of Android's `VpnService` TUN
-  interface (parsing and re-emitting IP/TCP/UDP packets yourself), which is a
-  substantial networking subsystem in its own right, not an incremental manifest/dex
-  change. It was scoped out to keep this project's surface area something that can
-  actually be verified and maintained.
-
 ## Legal note
 
 Only clone apps you own or are authorized to modify. Re-signing changes an app's
 identity; many apps (banking, payment, anything with attestation/SafetyNet checks) will
-refuse to run under a different signature, by design.
+refuse to run under a different signature, by design. Device-identifier spoofing and
+proxy routing in particular can be used to defeat an app's own anti-fraud/ban-evasion
+checks — only use them on apps you own or are authorized to test.

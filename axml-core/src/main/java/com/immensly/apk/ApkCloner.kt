@@ -1,6 +1,7 @@
 package com.immensly.apk
 
 import com.immensly.axml.ManifestPatcher
+import com.immensly.dex.IdentitySpoofRedirector
 import com.immensly.signing.ApkSigningHelper
 import com.immensly.signing.KeystoreManager
 import java.io.File
@@ -34,11 +35,19 @@ object ApkCloner {
         val originalManifestBytes: ByteArray
         val resourcesArsc: ByteArray?
         val existingDexNames: MutableSet<String> = mutableSetOf()
+        val existingDexBytes: MutableMap<String, ByteArray> = mutableMapOf()
         ZipFile(request.sourceApk).use { zip ->
             val manifestEntry = zip.getEntry(MANIFEST_ENTRY) ?: error("source APK has no AndroidManifest.xml")
             originalManifestBytes = zip.getInputStream(manifestEntry).use { it.readBytes() }
             resourcesArsc = zip.getEntry(RESOURCES_ENTRY)?.let { zip.getInputStream(it).use { s -> s.readBytes() } }
-            zip.entries().asSequence().forEach { if (it.name.matches(Regex("classes\\d*\\.dex"))) existingDexNames += it.name }
+            zip.entries().asSequence().forEach { entry ->
+                if (entry.name.matches(Regex("classes\\d*\\.dex"))) {
+                    existingDexNames += entry.name
+                    if (request.hooks?.spoofIdentifiers == true) {
+                        existingDexBytes[entry.name] = zip.getInputStream(entry).use { it.readBytes() }
+                    }
+                }
+            }
         }
 
         val patchedManifest = ManifestPatcher.patch(
@@ -60,6 +69,11 @@ object ApkCloner {
         }
         if (request.hooks != null) {
             replacements[nextFreeDexName(existingDexNames)] = loadHookDex()
+        }
+        if (request.hooks?.spoofIdentifiers == true) {
+            for ((name, bytes) in existingDexBytes) {
+                replacements[name] = IdentitySpoofRedirector.redirect(bytes)
+            }
         }
 
         val unsignedApk = File.createTempFile("immensly-unsigned", ".apk", outputApk.parentFile)

@@ -48,6 +48,9 @@ object ManifestPatcher {
         val proxyHost: String? = null,
         val proxyPort: Int? = null,
         val proxyType: ProxyKind = ProxyKind.HTTP,
+        /** Redirects device-identifier getters (IMEI/Android ID/MAC/serial/etc.) in the
+         *  app's own dex to per-clone fake values; see [com.immensly.dex.IdentitySpoofRedirector]. */
+        val spoofIdentifiers: Boolean = false,
     )
 
     enum class ProxyKind { HTTP, SOCKS }
@@ -65,6 +68,7 @@ object ManifestPatcher {
     private const val META_PROXY_HOST = "immensly.proxyHost"
     private const val META_PROXY_PORT = "immensly.proxyPort"
     private const val META_PROXY_TYPE = "immensly.proxyType"
+    private const val META_SPOOF_IDENTIFIERS = "immensly.spoofIdentifiers"
 
     fun patch(manifestBytes: ByteArray, options: Options): ByteArray {
         require(manifestBytes.size >= 8) { "manifest too small" }
@@ -168,6 +172,7 @@ object ManifestPatcher {
                 add(META_PROXY_PORT to hooks.proxyPort.toString())
                 add(META_PROXY_TYPE to hooks.proxyType.name)
             }
+            if (hooks.spoofIdentifiers) add(META_SPOOF_IDENTIFIERS to "true")
         }
         for ((name, value) in metaAttrs) {
             val metaData = AxmlElementBuilder.buildElement(

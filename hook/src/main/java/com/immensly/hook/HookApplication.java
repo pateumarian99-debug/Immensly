@@ -44,6 +44,7 @@ public class HookApplication extends Application {
     private static final String META_PROXY_HOST = "immensly.proxyHost";
     private static final String META_PROXY_PORT = "immensly.proxyPort";
     private static final String META_PROXY_TYPE = "immensly.proxyType";
+    private static final String META_SPOOF_IDENTIFIERS = "immensly.spoofIdentifiers";
 
     private Bundle metaData;
     private Application delegate;
@@ -77,6 +78,10 @@ public class HookApplication extends Application {
         }
 
         installProxyIfConfigured();
+
+        if (metaData.getBoolean(META_SPOOF_IDENTIFIERS, false)) {
+            IdentitySpoof.init(base);
+        }
 
         super.attachBaseContext(wrapped);
 
