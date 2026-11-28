@@ -69,6 +69,21 @@ class ManifestPatcherTest {
     }
 
     @Test
+    fun `patch structurally removes requested components`() {
+        val patched = ManifestPatcher.patch(
+            loadSampleManifest(),
+            ManifestPatcher.Options(
+                newPackageName = "com.example.clone1",
+                componentsToRemove = setOf("com.example.original.MyProvider"),
+            ),
+        )
+        val tags = mutableListOf<String>()
+        ElementPruner.prune(patched) { tag, _ -> tags.add(tag); false }
+        assertFalse(tags.contains("provider"))
+        assertTrue(tags.contains("activity"))
+    }
+
+    @Test
     fun `prune drops the whole permission element and keeps siblings intact`() {
         val original = loadSampleManifest()
         val pruned = ElementPruner.prune(original) { tag, attrs ->
@@ -89,6 +104,58 @@ class ManifestPatcherTest {
     @Test
     fun `findApplicationIconResourceId returns null when no icon attribute is present`() {
         assertNull(ManifestPatcher.findApplicationIconResourceId(loadSampleManifest()))
+    }
+
+    @Test
+    fun `LauncherActivityLocator finds the MAIN LAUNCHER activity`() {
+        val result = LauncherActivityLocator.find(loadSampleManifest())
+        assertEquals("com.example.original.MainActivity", result?.activityName?.let {
+            if (it.startsWith(".")) "com.example.original$it" else it
+        })
+    }
+
+    @Test
+    fun `patch with app lock installs LockActivity as the new launcher`() {
+        val patched = ManifestPatcher.patch(
+            loadSampleManifest(),
+            ManifestPatcher.Options(
+                newPackageName = "com.example.clone1",
+                hooks = ManifestPatcher.HookOptions(appLock = true),
+            ),
+        )
+
+        assertTrue(containsString(patched, "com.immensly.hook.LockActivity"))
+        assertTrue(containsString(patched, "com.immensly.hook.HookApplication"))
+        assertTrue(containsString(patched, "com.example.original.MainActivity"))
+
+        val filters = mutableListOf<Pair<String, Boolean>>()
+        var currentActivity = ""
+        walkManifestForTest(patched) { tag, attrs ->
+            if (tag == "activity") currentActivity = attrs["name"] ?: ""
+        }
+        // the original MainActivity must no longer carry a MAIN/LAUNCHER filter - only
+        // LockActivity should now resolve as the launcher.
+        val launcher = LauncherActivityLocator.find(patched)
+        assertEquals("com.immensly.hook.LockActivity", launcher?.activityName)
+    }
+
+    @Test
+    fun `patch with hook options injects config meta-data`() {
+        val patched = ManifestPatcher.patch(
+            loadSampleManifest(),
+            ManifestPatcher.Options(
+                newPackageName = "com.example.clone1",
+                hooks = ManifestPatcher.HookOptions(localeTag = "ja-JP", timeZoneId = "Asia/Tokyo", blockScreenshots = true, incognitoWipe = true),
+            ),
+        )
+        assertTrue(containsString(patched, "com.immensly.hook.HookApplication"))
+        assertTrue(containsString(patched, "ja-JP"))
+        assertTrue(containsString(patched, "Asia/Tokyo"))
+        assertTrue(containsString(patched, "com.immensly.hook.IncognitoWipeService"))
+    }
+
+    private fun walkManifestForTest(data: ByteArray, onStart: (tag: String, attrs: Map<String, String>) -> Unit) {
+        ElementPruner.prune(data) { tag, attrs -> onStart(tag, attrs); false }
     }
 
     private fun containsString(data: ByteArray, needle: String): Boolean {

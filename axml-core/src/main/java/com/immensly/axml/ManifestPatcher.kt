@@ -24,9 +24,38 @@ object ManifestPatcher {
         val newPackageName: String,
         val newAppLabel: String? = null,
         val permissionsToRemove: Set<String> = emptySet(),
+        /** `android:name` values (exactly as declared in the original manifest, relative or qualified) to drop entirely. */
+        val componentsToRemove: Set<String> = emptySet(),
         /** Appended (dot-separated) to every provider authority to keep clones installable side by side. */
         val authoritySuffix: String? = null,
+        /** Non-null to inject the prebuilt hook dex and wire it up; see [HookOptions]. */
+        val hooks: HookOptions? = null,
     )
+
+    /**
+     * Options for the injected `com.immensly.hook` dex (see the `:hook` module). None of
+     * these touch the original app's own classes - they add one new Application and, for
+     * app lock, one new Activity, both running alongside the untouched original code.
+     */
+    data class HookOptions(
+        val localeTag: String? = null,
+        val timeZoneId: String? = null,
+        val blockScreenshots: Boolean = false,
+        val forceDarkMode: Boolean = false,
+        val incognitoWipe: Boolean = false,
+        val appLock: Boolean = false,
+    )
+
+    private const val HOOK_APPLICATION_CLASS = "com.immensly.hook.HookApplication"
+    private const val HOOK_LOCK_ACTIVITY_CLASS = "com.immensly.hook.LockActivity"
+    private const val HOOK_WIPE_SERVICE_CLASS = "com.immensly.hook.IncognitoWipeService"
+    private const val META_ORIGINAL_APPLICATION = "immensly.originalApplication"
+    private const val META_ORIGINAL_LAUNCHER = "immensly.originalLauncherActivity"
+    private const val META_LOCALE_TAG = "immensly.localeTag"
+    private const val META_TIMEZONE_ID = "immensly.timeZoneId"
+    private const val META_BLOCK_SCREENSHOTS = "immensly.blockScreenshots"
+    private const val META_FORCE_DARK_MODE = "immensly.forceDarkMode"
+    private const val META_INCOGNITO_WIPE = "immensly.incognitoWipe"
 
     fun patch(manifestBytes: ByteArray, options: Options): ByteArray {
         require(manifestBytes.size >= 8) { "manifest too small" }
@@ -34,11 +63,16 @@ object ManifestPatcher {
 
         // Structurally drop any <uses-permission> whose name is being removed, rather than
         // just neutralizing its value - this physically deletes the element subtree.
-        val pruned = if (options.permissionsToRemove.isEmpty()) {
+        var pruned = if (options.permissionsToRemove.isEmpty()) {
             manifestBytes
         } else {
             ElementPruner.prune(manifestBytes) { tag, attrValues ->
                 tag == "uses-permission" && attrValues["name"] in options.permissionsToRemove
+            }
+        }
+        if (options.componentsToRemove.isNotEmpty()) {
+            pruned = ElementPruner.prune(pruned) { tag, attrValues ->
+                tag in COMPONENT_TAGS && attrValues["name"] in options.componentsToRemove
             }
         }
 
@@ -49,11 +83,107 @@ object ManifestPatcher {
         val originalPackageName = readOriginalPackageName(pruned, pool)
             ?: error("manifest <manifest> element has no package attribute")
 
-        val patched = pruned.copyOf()
+        var withHooks = pruned
+        if (options.hooks != null) {
+            withHooks = applyHooks(withHooks, pool, originalPackageName, options.hooks)
+        }
+
+        val patched = withHooks.copyOf()
         mutateNodes(patched, pool, originalPackageName, options)
 
         val newPoolBytes = pool.toChunkBytes()
         return spliceStringPool(patched, stringPoolInfo.offset, stringPoolInfo.size, newPoolBytes)
+    }
+
+    // ---- hook dex wiring (app lock, locale/timezone spoof, screenshot block, incognito wipe) ----
+
+    private fun applyHooks(data: ByteArray, pool: StringPool, originalPackageName: String, hooks: HookOptions): ByteArray {
+        var result = data
+
+        // 1. Remember the app's own Application subclass (if any) so HookApplication can
+        // delegate to it by reflection, then redirect <application android:name> to ours.
+        val originalApplicationClass = readApplicationClassName(result, pool)?.let { qualify(it, originalPackageName) }
+
+        // 2. App lock: demote the real launcher activity and install LockActivity as the
+        // new one, remembering which activity to forward to once unlocked.
+        var originalLauncherActivity: String? = null
+        if (hooks.appLock) {
+            val launcher = LauncherActivityLocator.find(result)
+            if (launcher != null) {
+                originalLauncherActivity = qualify(launcher.activityName, originalPackageName)
+                result = ElementPruner.pruneAt(result, launcher.intentFilterStartOffset)
+
+                val mainAction = AxmlElementBuilder.buildElement(
+                    pool, "action", listOf(AxmlElementBuilder.StringAttr("name", "android.intent.action.MAIN")),
+                )
+                val launcherCategory = AxmlElementBuilder.buildElement(
+                    pool, "category", listOf(AxmlElementBuilder.StringAttr("name", "android.intent.category.LAUNCHER")),
+                )
+                val intentFilter = AxmlElementBuilder.buildElement(pool, "intent-filter", children = listOf(mainAction, launcherCategory))
+                val launcherMeta = AxmlElementBuilder.buildElement(
+                    pool, "meta-data",
+                    listOf(AxmlElementBuilder.StringAttr("name", META_ORIGINAL_LAUNCHER), AxmlElementBuilder.StringAttr("value", originalLauncherActivity)),
+                )
+                val lockActivity = AxmlElementBuilder.buildElement(
+                    pool, "activity",
+                    listOf(
+                        AxmlElementBuilder.StringAttr("name", HOOK_LOCK_ACTIVITY_CLASS),
+                        AxmlElementBuilder.StringAttr("exported", "true"),
+                    ),
+                    children = listOf(intentFilter, launcherMeta),
+                )
+                result = AxmlElementBuilder.insertFirstChild(result, pool, "application", lockActivity)
+            }
+            // if no launcher activity could be identified, app lock is silently skipped -
+            // nothing to gate, and we never want a failed lookup to break the clone.
+        }
+
+        // 3. Incognito auto-wipe needs its own started Service to reliably observe task removal.
+        if (hooks.incognitoWipe) {
+            val wipeService = AxmlElementBuilder.buildElement(
+                pool, "service", listOf(AxmlElementBuilder.StringAttr("name", HOOK_WIPE_SERVICE_CLASS), AxmlElementBuilder.StringAttr("exported", "false")),
+            )
+            result = AxmlElementBuilder.insertFirstChild(result, pool, "application", wipeService)
+        }
+
+        // 4. Config meta-data HookApplication reads at startup.
+        val metaAttrs = buildList {
+            if (originalApplicationClass != null) add(META_ORIGINAL_APPLICATION to originalApplicationClass)
+            if (hooks.localeTag != null) add(META_LOCALE_TAG to hooks.localeTag)
+            if (hooks.timeZoneId != null) add(META_TIMEZONE_ID to hooks.timeZoneId)
+            if (hooks.blockScreenshots) add(META_BLOCK_SCREENSHOTS to "true")
+            if (hooks.forceDarkMode) add(META_FORCE_DARK_MODE to "true")
+            if (hooks.incognitoWipe) add(META_INCOGNITO_WIPE to "true")
+        }
+        for ((name, value) in metaAttrs) {
+            val metaData = AxmlElementBuilder.buildElement(
+                pool, "meta-data", listOf(AxmlElementBuilder.StringAttr("name", name), AxmlElementBuilder.StringAttr("value", value)),
+            )
+            result = AxmlElementBuilder.insertFirstChild(result, pool, "application", metaData)
+        }
+
+        // 5. Finally, point <application android:name> at our injected class.
+        result = AxmlElementBuilder.ensureStringAttribute(result, pool, "application", "name", HOOK_APPLICATION_CLASS)
+        return result
+    }
+
+    private fun qualify(name: String, originalPackageName: String): String =
+        if (name.startsWith(".")) originalPackageName + name else name
+
+    private fun readApplicationClassName(data: ByteArray, pool: StringPool): String? {
+        var result: String? = null
+        walkElements(data, pool) { tag, attrs ->
+            if (tag == "application") {
+                for (a in attrs) {
+                    if (pool.get(a.nameIdx) == "name" && a.dataType == ResChunkTypes.TYPE_STRING) {
+                        result = pool.get(a.stringIdx)
+                        return@walkElements false
+                    }
+                }
+            }
+            true
+        }
+        return result
     }
 
     // ---- pass 1: read the original package name before any mutation ----
@@ -66,7 +196,7 @@ object ManifestPatcher {
 
     private fun readOriginalPackageName(data: ByteArray, pool: StringPool): String? {
         var result: String? = null
-        walkElements(data) { tag, attrs ->
+        walkElements(data, pool) { tag, attrs ->
             if (tag == "manifest") {
                 for (a in attrs) {
                     if (pool.get(a.nameIdx) == "package") {
@@ -85,7 +215,7 @@ object ManifestPatcher {
         var result: Int? = null
         val poolOffset = findChunk(manifestBytes, ResChunkTypes.RES_STRING_POOL_TYPE)!!.offset
         val pool = StringPool.parse(manifestBytes, poolOffset)
-        walkElements(manifestBytes) { tag, attrs ->
+        walkElements(manifestBytes, pool) { tag, attrs ->
             if (tag == "application") {
                 for (a in attrs) {
                     if (pool.get(a.nameIdx) == "icon" && a.dataType == ResChunkTypes.TYPE_REFERENCE) {
@@ -107,7 +237,7 @@ object ManifestPatcher {
         originalPackageName: String,
         options: Options,
     ) {
-        walkElements(data) { tag, attrs ->
+        walkElements(data, pool) { tag, attrs ->
             for (a in attrs) {
                 val attrName = pool.get(a.nameIdx)
                 when {
@@ -176,10 +306,15 @@ object ManifestPatcher {
      * Visits every START_ELEMENT node, calling [visit] with its tag name and attributes.
      * [visit] returns false to stop the walk early.
      */
-    private fun walkElements(data: ByteArray, visit: (tag: String, attrs: List<Attr>) -> Boolean) {
-        val stringPoolInfo = findChunk(data, ResChunkTypes.RES_STRING_POOL_TYPE) ?: return
-        val pool = StringPool.parse(data, stringPoolInfo.offset)
+    private fun walkElements(data: ByteArray, pool: StringPool? = null, visit: (tag: String, attrs: List<Attr>) -> Boolean) {
+        val resolvedPool = pool ?: run {
+            val stringPoolInfo = findChunk(data, ResChunkTypes.RES_STRING_POOL_TYPE) ?: return
+            StringPool.parse(data, stringPoolInfo.offset)
+        }
+        walkElementsInternal(data, resolvedPool, visit)
+    }
 
+    private fun walkElementsInternal(data: ByteArray, pool: StringPool, visit: (tag: String, attrs: List<Attr>) -> Boolean) {
         var pos = 8
         while (pos + 8 <= data.size) {
             val chunkType = u16(data, pos)

@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 rootProject.name = "Immensly"
 include(":app")
 include(":axml-core")
+include(":hook")

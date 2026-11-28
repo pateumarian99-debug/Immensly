@@ -2,6 +2,8 @@
 *.aab
 *.ap_
 *.dex
+# except the one prebuilt hook dex we deliberately commit as a build artifact
+!axml-core/src/main/resources/com/immensly/apk/immensly_hook.dex
 
 # gradle
 .gradle/

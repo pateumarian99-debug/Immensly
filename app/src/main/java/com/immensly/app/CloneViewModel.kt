@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.immensly.apk.ApkCloner
 import com.immensly.apk.CloneRequest
+import com.immensly.axml.ManifestPatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +20,19 @@ sealed interface CloneUiState {
     data object Loading : CloneUiState
     data class Success(val outputApk: File) : CloneUiState
     data class Error(val message: String) : CloneUiState
+}
+
+/** Mirrors [ManifestPatcher.HookOptions] as UI state; converted to it only when any toggle is on. */
+data class HookUiOptions(
+    val localeTag: String? = null,
+    val timeZoneId: String? = null,
+    val blockScreenshots: Boolean = false,
+    val forceDarkMode: Boolean = false,
+    val incognitoWipe: Boolean = false,
+    val appLock: Boolean = false,
+) {
+    val isAnyEnabled: Boolean
+        get() = localeTag != null || timeZoneId != null || blockScreenshots || forceDarkMode || incognitoWipe || appLock
 }
 
 class CloneViewModel(app: Application) : AndroidViewModel(app) {
@@ -40,6 +54,8 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
         newLabel: String,
         permissionsToRemove: Set<String>,
         newIconBytes: ByteArray? = null,
+        componentsToRemove: Set<String> = emptySet(),
+        hooks: HookUiOptions = HookUiOptions(),
     ) {
         viewModelScope.launch {
             _uiState.value = CloneUiState.Loading
@@ -58,8 +74,21 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
                             newPackageName = newPackageName,
                             newAppLabel = newLabel,
                             permissionsToRemove = permissionsToRemove,
+                            componentsToRemove = componentsToRemove,
                             cloneId = cloneId,
                             newIconBytes = newIconBytes,
+                            hooks = if (hooks.isAnyEnabled) {
+                                ManifestPatcher.HookOptions(
+                                    localeTag = hooks.localeTag,
+                                    timeZoneId = hooks.timeZoneId,
+                                    blockScreenshots = hooks.blockScreenshots,
+                                    forceDarkMode = hooks.forceDarkMode,
+                                    incognitoWipe = hooks.incognitoWipe,
+                                    appLock = hooks.appLock,
+                                )
+                            } else {
+                                null
+                            },
                         ),
                         outputApk = output,
                         keystoreFile = keystoreFile,
@@ -77,3 +106,4 @@ class CloneViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.value = CloneUiState.Idle
     }
 }
+

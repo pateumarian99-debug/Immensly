@@ -14,7 +14,17 @@ object ElementPruner {
         fun test(tag: String, attributeValues: Map<String, String>): Boolean
     }
 
-    fun prune(manifestBytes: ByteArray, shouldRemove: ShouldRemove): ByteArray {
+    fun prune(manifestBytes: ByteArray, shouldRemove: ShouldRemove): ByteArray =
+        pruneInternal(manifestBytes) { pos, tag, attrs -> shouldRemove.test(tag, attrs) }
+
+    /** Removes exactly the element subtree whose START_ELEMENT chunk begins at [targetOffset]. */
+    fun pruneAt(manifestBytes: ByteArray, targetOffset: Int): ByteArray =
+        pruneInternal(manifestBytes) { pos, _, _ -> pos == targetOffset }
+
+    private fun pruneInternal(
+        manifestBytes: ByteArray,
+        shouldRemove: (pos: Int, tag: String, attrs: Map<String, String>) -> Boolean,
+    ): ByteArray {
         val poolInfo = findChunk(manifestBytes, ResChunkTypes.RES_STRING_POOL_TYPE) ?: return manifestBytes
         val pool = StringPool.parse(manifestBytes, poolInfo.offset)
 
@@ -59,7 +69,7 @@ object ElementPruner {
                     attrOff += attributeSize
                 }
 
-                if (shouldRemove.test(tag, attrValues)) {
+                if (shouldRemove(pos, tag, attrValues)) {
                     skipDepth = 1
                     pos += size
                     continue

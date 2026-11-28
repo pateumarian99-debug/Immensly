@@ -49,6 +49,12 @@ the zip/orchestration layer.
 
 - `axml-core/` — pure-JVM module (no Android dependency, unit-testable with plain
   `gradlew test`): binary AndroidManifest.xml parser/rewriter, zip rewriting, signing.
+- `hook/` — pure-JVM module compiled against `android.jar` stubs, written in plain Java
+  (no kotlin-stdlib) so its output stays small and dependency-free. Its compiled classes
+  are converted once with `d8` into a single prebuilt `immensly_hook.dex`, committed at
+  `axml-core/src/main/resources/com/immensly/apk/immensly_hook.dex` and injected as an
+  extra `classesN.dex` into any clone that enables a hook feature. See "Regenerating the
+  hook dex" below.
 - `app/` — Android app (Jetpack Compose): lists launchable apps, lets you pick one and
   a few options, and builds/installs the clone.
 
@@ -62,6 +68,20 @@ build-tools 35.0.0, JDK 11+.
 ./gradlew :app:assembleDebug
 ```
 
+### Regenerating the hook dex
+
+The `hook` module's output isn't compiled by a normal Gradle Android build step (there's
+no Android Gradle Plugin applied to it, by design — see above). After changing anything
+under `hook/src/`, regenerate the committed dex manually:
+
+```
+./gradlew :hook:compileJava
+<ANDROID_SDK>/build-tools/35.0.0/d8 --output hook/build/dex --min-api 21 \
+    --lib <ANDROID_SDK>/platforms/android-35/android.jar \
+    (Get-ChildItem hook/build/classes/java/main -Recurse -Filter *.class)
+Copy-Item hook/build/dex/classes.dex axml-core/src/main/resources/com/immensly/apk/immensly_hook.dex -Force
+```
+
 ## Feature roadmap
 
 Implemented (MVP):
@@ -69,19 +89,58 @@ Implemented (MVP):
 - [x] Custom app label
 - [x] Custom app icon (file-based bitmap icons; adaptive-icon XML not yet supported)
 - [x] True structural permission removal (whole-element deletion, not neutralization)
+- [x] Structural component removal (activities/services/receivers/providers), via the same `ElementPruner` mechanism, exposed through `CloneRequest.componentsToRemove`
 - [x] Provider authority de-duplication
 - [x] Self-signed re-signing (v1/v2/v3)
 
+Implemented via dex injection (a brand-new `com.immensly.hook.HookApplication` and, for
+app lock, a new `LockActivity` — neither ever touches the original app's own
+`classes.dex` bytecode; `<application android:name>` is redirected to ours, and ours
+delegates to the original Application class by reflection when one exists):
+- [x] Locale override (`HookOptions.localeTag`, applied via `createConfigurationContext`)
+- [x] Timezone override (`HookOptions.timeZoneId`, via `TimeZone.setDefault`)
+- [x] Screenshot / screen-recording blocking (`FLAG_SECURE` on every Activity window)
+- [x] Dark mode forcing (best-effort — only affects apps that branch on `-night`
+  resource qualifiers; there's no general way to force a theme Android itself doesn't
+  expose a switch for)
+- [x] Incognito / auto-wipe on close (`IncognitoWipeService.onTaskRemoved` calling the
+  public `ActivityManager.clearApplicationUserData()` API)
+- [x] App lock (PIN gate) + decoy icon — `LauncherActivityLocator` finds the original
+  launcher `<activity>`'s intent-filter, `ElementPruner.pruneAt` removes just that
+  filter, and a new `LockActivity` (programmatic UI, no XML layouts) is installed as the
+  new launcher; "decoy icon" reuses the existing custom-icon + custom-label features,
+  since no new resource-table entries are needed
+
+Explicitly out of scope — see "Why some App Cloner features are excluded" below:
+- [ ] True hardware identifier spoofing (Android ID / IMEI-class values)
+- [ ] Per-clone VPN/proxy traffic routing
+
 Not yet implemented — tracked here rather than promised as done:
 - [ ] Adaptive icon support (`mipmap-anydpi-v26/ic_launcher.xml` foreground/background layers)
-- [ ] Structural component removal (activities/services/receivers) using the same `ElementPruner` mechanism as permissions — not yet exposed via `CloneRequest`/UI
-- [ ] Identity spoofing (Android ID, IMEI-class identifiers, locale, timezone) — requires runtime hooking or bytecode patching of `classes.dex`, not manifest-level
-- [ ] Location spoofing
-- [ ] App lock (PIN/biometric) and decoy icon — needs injecting a gate `Activity` into the clone, i.e. `classes.dex` patching
-- [ ] Incognito/auto-wipe data on exit
-- [ ] Per-clone proxy/VPN routing
-- [ ] Dark mode / UI forcing, screenshot/recording blocking
+- [ ] Location spoofing (mock location provider wiring per clone)
 - [ ] Zipalign-correct output (current rewriter preserves original compression but doesn't re-align; fine for most devices, may matter for apps targeting very new API levels with uncompressed native libs)
+
+## Why some App Cloner features are excluded
+
+Two commonly-advertised app-cloning features were deliberately left out, rather than
+shipped unreliable:
+
+- **Hardware identifier spoofing (Android ID, IMEI-class values).** Doing this
+  correctly requires intercepting every call site in the *original* app's own
+  `classes.dex` that reads `Settings.Secure.ANDROID_ID`, `TelephonyManager`, etc. — which
+  means ART-level method hooking (essentially building a miniature Xposed/Frida), not
+  manifest or dex-injection in the sense used elsewhere in this project. It's fragile
+  across Android/ART versions and OEM builds, and a half-working version is worse than
+  none (broken identity checks can look like fraud-detection evasion to the apps you
+  clone). Dex injection as implemented here only ever *adds* new, independent classes —
+  it never rewrites or hooks the original app's existing code, and hardware-ID spoofing
+  can't be done that way.
+- **Per-clone VPN/proxy routing.** Giving each clone its own outbound IP/proxy requires
+  implementing a real userspace TCP/IP stack on top of Android's `VpnService` TUN
+  interface (parsing and re-emitting IP/TCP/UDP packets yourself), which is a
+  substantial networking subsystem in its own right, not an incremental manifest/dex
+  change. It was scoped out to keep this project's surface area something that can
+  actually be verified and maintained.
 
 ## Legal note
 

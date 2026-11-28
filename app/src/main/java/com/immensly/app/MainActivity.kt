@@ -27,6 +27,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -75,10 +76,22 @@ fun ImmenslyApp(viewModel: CloneViewModel) {
                     app = current,
                     uiState = uiState,
                     onBack = { selected = null; viewModel.resetState() },
-                    onClone = { label, perms, icon -> viewModel.cloneApp(current, label, perms, icon) },
+                    onClone = { label, perms, icon, hooks -> viewModel.cloneApp(current, label, perms, icon, hooks = hooks) },
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        Text(label)
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -101,10 +114,16 @@ private fun CloneOptionsScreen(
     app: InstalledApp,
     uiState: CloneUiState,
     onBack: () -> Unit,
-    onClone: (newLabel: String, permissionsToRemove: Set<String>, newIconBytes: ByteArray?) -> Unit,
+    onClone: (newLabel: String, permissionsToRemove: Set<String>, newIconBytes: ByteArray?, hooks: HookUiOptions) -> Unit,
 ) {
     var label by remember { mutableStateOf(app.label + " Clone") }
     var iconBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var appLock by remember { mutableStateOf(false) }
+    var incognitoWipe by remember { mutableStateOf(false) }
+    var blockScreenshots by remember { mutableStateOf(false) }
+    var forceDarkMode by remember { mutableStateOf(false) }
+    var localeTag by remember { mutableStateOf("") }
+    var timeZoneId by remember { mutableStateOf("") }
     val context = LocalContext.current
 
     val pickIconLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -131,9 +150,35 @@ private fun CloneOptionsScreen(
             }
         }
 
+        Text("Privacy & identity", style = MaterialTheme.typography.titleSmall)
+        ToggleRow(label = "App lock (PIN gate)", checked = appLock, onCheckedChange = { appLock = it })
+        ToggleRow(label = "Incognito (wipe data on close)", checked = incognitoWipe, onCheckedChange = { incognitoWipe = it })
+        ToggleRow(label = "Block screenshots / screen recording", checked = blockScreenshots, onCheckedChange = { blockScreenshots = it })
+        ToggleRow(label = "Force dark mode", checked = forceDarkMode, onCheckedChange = { forceDarkMode = it })
+        TextField(
+            value = localeTag,
+            onValueChange = { localeTag = it },
+            label = { Text("Override locale (e.g. ja-JP, optional)") },
+        )
+        TextField(
+            value = timeZoneId,
+            onValueChange = { timeZoneId = it },
+            label = { Text("Override timezone (e.g. Asia/Tokyo, optional)") },
+        )
+
         when (uiState) {
             is CloneUiState.Idle -> {
-                Button(onClick = { onClone(label, emptySet(), iconBytes) }) { Text("Create clone") }
+                Button(onClick = {
+                    val hooks = HookUiOptions(
+                        localeTag = localeTag.ifBlank { null },
+                        timeZoneId = timeZoneId.ifBlank { null },
+                        blockScreenshots = blockScreenshots,
+                        forceDarkMode = forceDarkMode,
+                        incognitoWipe = incognitoWipe,
+                        appLock = appLock,
+                    )
+                    onClone(label, emptySet(), iconBytes, hooks)
+                }) { Text("Create clone") }
             }
             is CloneUiState.Loading -> {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
